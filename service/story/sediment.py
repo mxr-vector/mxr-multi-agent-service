@@ -1050,6 +1050,7 @@ class SedimentService:
             )
             message_repo = MessageRepository(db)
             keyframe_repo = KeyframeRepository(db)
+            await keyframe_repo.lock_project_generation(project.id)
             script_repo = ScriptRepository(db)
             current_script = await script_repo.get_current(project.id)
             script_id = current_script.id if current_script else None
@@ -1087,6 +1088,8 @@ class SedimentService:
                     existing = await keyframe_repo.get_by_scene_shot(
                         project.id, scene_no, shot_no
                     )
+                    if existing is not None:
+                        existing = await keyframe_repo.get_for_update(existing.id)
 
                 kf_fields = {
                     "name": kf.get("name"),
@@ -1140,15 +1143,14 @@ class SedimentService:
                 else:
                     dummy_kf_id = uuid7()
                     if matched_art_msg and matched_art_msg.image_file:
-
-                        class _TmpKF:
-                            id = dummy_kf_id
-                            scene_no = scene_no
-                            shot_no = shot_no
-                            name = kf_fields["name"]
-
+                        draft = StoryKeyframe(
+                            id=dummy_kf_id,
+                            scene_no=scene_no,
+                            shot_no=shot_no,
+                            name=kf_fields["name"],
+                        )
                         new_image_file = await self._copy_into_keyframe_dir(
-                            matched_art_msg.image_file, project, _TmpKF
+                            matched_art_msg.image_file, project, draft
                         )
                         kf_fields["image_file"] = new_image_file
                         kf_fields["status"] = "done"
@@ -1160,7 +1162,6 @@ class SedimentService:
                         scene_no=scene_no,
                         shot_no=shot_no,
                         generation_task_id=self._gen_task_id(message),
-                        status=kf_fields.get("status", "draft"),
                         **kf_fields,
                     )
 

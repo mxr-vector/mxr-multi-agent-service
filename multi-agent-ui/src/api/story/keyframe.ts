@@ -19,6 +19,7 @@ export interface StoryKeyframeCharacterVO {
   sequence: number;
   character_name: string | null;
   character_avatar: string | null;
+  is_scene: boolean;
   /** 当前剧本中的项目姓名（空值回退角色库名称） */
   script_name: string | null;
 }
@@ -73,11 +74,9 @@ export interface StoryKeyframeUpdatePayload extends Partial<StoryKeyframeCreateP
 /** 关键帧自动写入出场角色结果 */
 export interface StoryKeyframeAutoBindResult {
   scanned_count: number;
-  /** 扫描时尚未设置出场角色的关键帧数 */
-  unbound_count: number;
-  /** 本次成功写入出场角色的关键帧数 */
   bound_count: number;
   character_count: number;
+  scene_count: number;
 }
 
 // ============================================================
@@ -153,8 +152,9 @@ export const keyframeApi = {
     );
   },
   /** 结合出场角色与提示词生成关键帧图片 */
-  generateImage(id: string, payload: { size?: string; quality?: string } = {}) {
-    return request.post<StoryKeyframeVO, ApiResult<StoryKeyframeVO>>(
+  generateImage(id: string, payload: { size?: string; quality?: string; only_missing?: boolean } = {}) {
+    type Result = StoryKeyframeVO & { skipped?: boolean };
+    return request.post<Result, ApiResult<Result>>(
       STORY_KEYFRAME_URL.generateImage(id),
       payload
     );

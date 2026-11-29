@@ -136,18 +136,19 @@ const batchConcurrency = ref(5);
 const batchTargets = ref<StoryKeyframeVO[]>([]);
 const batchRunning = ref(false);
 const batchStopping = ref(false);
+const batchOverwrite = ref(false);
+const batchProtectedCount = ref(0);
+const pendingStarts = new Set<Promise<unknown>>();
 const batchProgress = reactive({
   total: 0,
   finished: 0,
   success: 0,
   failed: 0,
+  skipped: 0,
   active: 0,
 });
 let batchAbortController = { aborted: false };
 
-const batchNoCharCount = computed(() =>
-  batchTargets.value.filter((k) => !k.characters || k.characters.length === 0).length
-);
 const hasGeneratingKeyframes = computed(() =>
   list.value.some((k) => k.status === "generating")
 );
@@ -235,42 +236,20 @@ async function handleGenerateImage(keyframe: StoryKeyframeVO) {
     return;
   }
 
-  const charCount = keyframe.characters?.length || 0;
-  if (charCount > 0) {
-    const charNames = keyframe.characters
-      .map((c) => c.character_name || "角色")
-      .join("、");
-    try {
-      await ElMessageBox.confirm(
-        `系统将自动根据当前提示词及已设置的出场角色（${charNames}）形象参考图，提交给模型生成，以保证角色与画面的一致性。\n\n是否开始生成？`,
-        "生成关键帧图片",
-        {
-          confirmButtonText: "开始生成",
-          cancelButtonText: "取消",
-          type: "info",
-        }
-      );
-    } catch {
-      return;
-    }
-  } else {
-    try {
-      await ElMessageBox.confirm(
-        "当前关键帧尚未设置出场角色。为了保证角色形象一致性，建议先点击「编辑」，在编辑弹窗中绑定出场角色与参考立绘后再生成。\n\n若当前镜头无需角色或为场景空镜，也可直接按当前提示词生成。确定继续提交生成吗？",
-        "关键帧未设置出场角色",
-        {
-          confirmButtonText: "继续生成",
-          cancelButtonText: "先去设置出场角色",
-          distinguishCancelAndClose: true,
-          type: "warning",
-        }
-      );
-    } catch (action) {
-      if (action === "cancel") {
-        openEdit(keyframe);
-      }
-      return;
-    }
+  try {
+    const people = bindingNames(keyframe, false);
+    const scenes = bindingNames(keyframe, true);
+    const details = [people && `出场角色：${people}`, scenes && `场景参考：${scenes}`]
+      .filter(Boolean)
+      .join("\n");
+    await ElMessageBox.confirm(
+      [keyframe.image_file && "生成成功后将替换当前图片。", details,
+        "出图前会补充与镜头匹配的项目场景。是否开始生成？"].filter(Boolean).join("\n"),
+      keyframe.image_file ? "重新生成关键帧图片" : "生成关键帧图片",
+      { confirmButtonText: "开始生成", cancelButtonText: "取消", type: keyframe.image_file ? "warning" : "info" }
+    );
+  } catch {
+    return;
   }
 
   generatingImageMap[keyframe.id] = true;
@@ -350,14 +329,16 @@ async function pollKeyframeUntilDone(
 }
 
 // 启动多线程工作池执行批量生成（最多支持 5 线程并发）
-async function runBatchGeneration(targets: StoryKeyframeVO[], concurrency = 5) {
-  if (!targets.length) return;
+async function runBatchGeneration(targets: StoryKeyframeVO[], concurrency: number, overwrite: boolean) {
+  if (!targets.length || batchRunning.value || batchStopping.value) return;
   batchRunning.value = true;
-  batchAbortController = { aborted: false };
+  const signal = { aborted: false };
+  batchAbortController = signal;
   batchProgress.total = targets.length;
   batchProgress.finished = 0;
   batchProgress.success = 0;
   batchProgress.failed = 0;
+  batchProgress.skipped = 0;
   batchProgress.active = 0;
 
   const queue = [...targets];
@@ -368,7 +349,7 @@ async function runBatchGeneration(targets: StoryKeyframeVO[], concurrency = 5) {
   );
 
   async function worker() {
-    while (queue.length > 0 && !batchAbortController.aborted) {
+    while (queue.length > 0 && !signal.aborted) {
       const kf = queue.shift();
       if (!kf) break;
 
@@ -383,12 +364,21 @@ async function runBatchGeneration(targets: StoryKeyframeVO[], concurrency = 5) {
       batchProgress.active++;
       generatingImageMap[kf.id] = true;
       try {
-        await keyframeApi.generateImage(kf.id);
-        kf.status = "generating";
-        checkAndStartPolling();
+        const start = keyframeApi.generateImage(kf.id, { only_missing: !overwrite });
+        pendingStarts.add(start);
+        const res = await start.finally(() => pendingStarts.delete(start));
+        if (signal.aborted) break;
+        if (res.data?.skipped) {
+          batchProgress.skipped++;
+          batchProgress.finished++;
+          continue;
+        }
+        const current = list.value.find((item) => item.id === kf.id);
+        if (current && res.data) Object.assign(current, res.data);
         emit("changed");
 
-        const finishedKf = await pollKeyframeUntilDone(kf.id, batchAbortController);
+        const finishedKf = await pollKeyframeUntilDone(kf.id, signal);
+        if (signal.aborted) break;
         batchProgress.finished++;
         if (finishedKf?.status === "done") {
           batchProgress.success++;
@@ -412,9 +402,9 @@ async function runBatchGeneration(targets: StoryKeyframeVO[], concurrency = 5) {
 
   try {
     await Promise.all(workers);
-    if (!batchAbortController.aborted) {
+    if (!signal.aborted) {
       ElMessage.success(
-        `多线程批量生图完成！成功 ${batchProgress.success} 个，失败 ${batchProgress.failed} 个`
+        `批量生图完成：成功 ${batchProgress.success} 个，失败 ${batchProgress.failed} 个，跳过 ${batchProgress.skipped} 个，已有图片保留 ${overwrite ? 0 : batchProtectedCount.value} 个`
       );
     }
   } catch (err: any) {
@@ -427,39 +417,25 @@ async function runBatchGeneration(targets: StoryKeyframeVO[], concurrency = 5) {
 }
 
 async function handleBatchGenerateCommand(command: string) {
-  let targets: StoryKeyframeVO[] = [];
-  if (command === "selected") {
-    targets = tableSelectedRows.value.filter((k) => k.status !== "generating");
-    if (!targets.length) {
-      ElMessage.warning("请先勾选需要生成的关键帧");
-      return;
-    }
-  } else if (command === "pending") {
+  if (batchRunning.value || batchStopping.value || loading.value) return;
+  const overwrite = command === "all";
+  let candidates = tableSelectedRows.value;
+  if (command !== "selected") {
     loading.value = true;
     try {
-      const all = await collectPages((params) => keyframeApi.list(props.projectId, params));
-      targets = all.filter((k) => k.status !== "done" && k.status !== "generating");
+      candidates = await collectPages((params) => keyframeApi.list(props.projectId, params));
     } finally {
       loading.value = false;
-    }
-    if (!targets.length) {
-      ElMessage.info("当前没有未完成（草稿/失败）的关键帧");
-      return;
-    }
-  } else if (command === "all") {
-    loading.value = true;
-    try {
-      const all = await collectPages((params) => keyframeApi.list(props.projectId, params));
-      targets = all.filter((k) => k.status !== "generating");
-    } finally {
-      loading.value = false;
-    }
-    if (!targets.length) {
-      ElMessage.info("当前没有可生成的关键帧");
-      return;
     }
   }
-
+  const eligible = candidates.filter((k) => k.status !== "archived" && k.status !== "generating");
+  const targets = eligible.filter((k) => overwrite || !k.image_file);
+  if (!targets.length) {
+    ElMessage.info(overwrite ? "当前没有可生成的关键帧" : "没有待补图的关键帧，已有图片会保留");
+    return;
+  }
+  batchOverwrite.value = overwrite;
+  batchProtectedCount.value = eligible.filter((k) => !!k.image_file).length;
   batchTargets.value = targets;
   batchDialogVisible.value = true;
 }
@@ -474,7 +450,7 @@ function handleBatchGenerateClick() {
 
 async function confirmStartBatch() {
   batchDialogVisible.value = false;
-  await runBatchGeneration(batchTargets.value, batchConcurrency.value);
+  await runBatchGeneration(batchTargets.value, batchConcurrency.value, batchOverwrite.value);
 }
 
 async function handleStopAllGenerations() {
@@ -495,6 +471,7 @@ async function handleStopAllGenerations() {
   batchAbortController.aborted = true;
   batchStopping.value = true;
   try {
+    await Promise.allSettled([...pendingStarts]);
     const res = await keyframeApi.stopAll(props.projectId);
     const stoppedCount = res.data?.stopped_count ?? 0;
     for (const key of Object.keys(generatingImageMap)) {
@@ -510,7 +487,6 @@ async function handleStopAllGenerations() {
     ElMessage.error(`中断生图任务失败: ${err.message || "请求异常"}`);
   } finally {
     batchStopping.value = false;
-    batchRunning.value = false;
   }
 }
 
@@ -734,8 +710,8 @@ const autoBinding = ref(false);
 async function handleAutoBindCharacters() {
   try {
     await ElMessageBox.confirm(
-      "将扫描本项目全部关键帧，为尚未设置出场角色且能匹配到角色的关键帧自动写入出场角色。已手工绑定的关键帧不会改动，是否继续？",
-      "自动写入出场角色",
+      "按镜头内容匹配项目已登记的角色和场景，保留现有绑定。",
+      "自动绑定角色与场景",
       {
         confirmButtonText: "开始写入",
         cancelButtonText: "取消",
@@ -749,22 +725,11 @@ async function handleAutoBindCharacters() {
   autoBinding.value = true;
   try {
     const res = await keyframeApi.autoBindCharacters(props.projectId);
-    const scanned = res.data?.scanned_count ?? 0;
-    const unbound = res.data?.unbound_count ?? 0;
     const bound = res.data?.bound_count ?? 0;
-    const chars = res.data?.character_count ?? 0;
     if (bound > 0) {
-      ElMessage.success(
-        `已扫描 ${scanned} 个关键帧，为 ${bound} 个关键帧写入 ${chars} 个出场角色`
-      );
-    } else if (scanned === 0) {
-      ElMessage.info("当前项目还没有关键帧");
-    } else if (unbound === 0) {
-      ElMessage.success(`已扫描 ${scanned} 个关键帧，均已设置出场角色，无需写入`);
+      ElMessage.success(`已为 ${bound} 个关键帧绑定 ${res.data.character_count} 个角色、${res.data.scene_count} 个场景`);
     } else {
-      ElMessage.info(
-        `已扫描 ${scanned} 个关键帧：${scanned - unbound} 个已有出场角色，剩余 ${unbound} 个未匹配到角色（可能为空镜或项目角色未配置）`
-      );
+      ElMessage.info("没有可补充的角色或场景绑定");
     }
     await loadKeyframes();
     emit("changed");
@@ -810,6 +775,13 @@ async function handleSelectionSubmit() {
   }
 }
 
+function bindingNames(keyframe: StoryKeyframeVO, scene: boolean) {
+  return keyframe.characters
+    .filter((c: StoryKeyframeCharacterVO) => Boolean(c.is_scene) === scene)
+    .map((c) => c.script_name || c.character_name || "?")
+    .join("、");
+}
+
 function numbering(keyframe: StoryKeyframeVO): string {
   if (keyframe.scene_no == null && keyframe.shot_no == null) return "—";
   return `${keyframe.scene_no ?? "?"}-${keyframe.shot_no ?? "?"}`;
@@ -833,7 +805,7 @@ function numbering(keyframe: StoryKeyframeVO): string {
           中断全部生成
         </el-button>
         <el-dropdown
-          v-if="!batchRunning"
+          v-if="!batchRunning && !batchStopping"
           split-button
           type="success"
           @click="handleBatchGenerateClick"
@@ -847,7 +819,7 @@ function numbering(keyframe: StoryKeyframeVO): string {
                 生成选中的 {{ tableSelectedRows.length }} 个关键帧
               </el-dropdown-item>
               <el-dropdown-item command="pending">
-                生成全部未完成关键帧（草稿/失败）
+补齐项目未出图关键帧
               </el-dropdown-item>
               <el-dropdown-item command="all">
                 重新生成项目全部关键帧
@@ -863,7 +835,7 @@ function numbering(keyframe: StoryKeyframeVO): string {
           :disabled="!total"
           @click="handleAutoBindCharacters"
         >
-          写入出场角色
+          自动绑定角色与场景
         </el-button>
         <el-button
           v-if="tableSelectedRows.length && !batchRunning"
@@ -888,7 +860,7 @@ function numbering(keyframe: StoryKeyframeVO): string {
             多线程批量生图中（最多 {{ batchConcurrency }} 线程并发）：已完成 {{ batchProgress.finished }} / {{ batchProgress.total }}
           </span>
           <span class="batch-sub-text">
-            (进行中 {{ batchProgress.active }} | 成功 {{ batchProgress.success }} | 失败 {{ batchProgress.failed }})
+            (进行中 {{ batchProgress.active }} | 成功 {{ batchProgress.success }} | 失败 {{ batchProgress.failed }} | 跳过 {{ batchProgress.skipped }} | 已有图片保留 {{ batchOverwrite ? 0 : batchProtectedCount }})
           </span>
         </div>
         <el-button size="small" type="danger" plain :loading="batchStopping" @click="handleStopAllGenerations">
@@ -1001,17 +973,11 @@ function numbering(keyframe: StoryKeyframeVO): string {
           </span>
         </template>
       </el-table-column>
-      <el-table-column label="出场角色" min-width="140">
-        <template #default="{ row }">
-          <span v-if="row.characters.length">
-            {{
-              row.characters
-                .map((c: StoryKeyframeCharacterVO) => c.script_name || c.character_name || "?")
-                .join("、")
-            }}
-          </span>
-          <span v-else class="muted">—</span>
-        </template>
+      <el-table-column label="出场角色" min-width="120">
+        <template #default="{ row }">{{ bindingNames(row, false) || '—' }}</template>
+      </el-table-column>
+      <el-table-column label="场景参考" min-width="120">
+        <template #default="{ row }">{{ bindingNames(row, true) || '—' }}</template>
       </el-table-column>
       <el-table-column label="操作" width="220" fixed="right">
         <template #default="{ row }">
@@ -1217,18 +1183,15 @@ function numbering(keyframe: StoryKeyframeVO): string {
     >
       <div class="batch-dialog-content">
         <el-alert
-          type="info"
           :closable="false"
           show-icon
-          title="系统将自动组装各关键帧提示词与绑定的出场角色立绘，按设定的线程并发数进行后台多线程异步生成。"
+          :title="batchOverwrite ? `重新生成成功后将替换 ${batchProtectedCount} 个已有图片` : `只补无图关键帧，保留 ${batchProtectedCount} 个已有图片`"
+          :type="batchOverwrite ? 'warning' : 'info'"
           style="margin-bottom: 16px;"
         />
         <el-form label-width="110px">
           <el-form-item label="待生成关键帧">
             <span class="batch-dialog-count">{{ batchTargets.length }} 个关键帧</span>
-            <div v-if="batchNoCharCount > 0" class="muted" style="margin-top: 4px; font-size: 12px; line-height: 1.4;">
-              提示：其中 {{ batchNoCharCount }} 个关键帧尚未设置出场角色，将直接按提示词出图。
-            </div>
           </el-form-item>
           <el-form-item label="并发线程数">
             <el-select v-model="batchConcurrency" style="width: 240px;">

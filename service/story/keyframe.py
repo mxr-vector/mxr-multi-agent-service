@@ -40,6 +40,7 @@ from exception.bad_except import bad_except
 from model.image.factory import OUTPUT_FORMAT, generate_image
 from service.story.art import _decode_image_content
 from service.story.cast_match import (
+    SCENERY_ROLE_TYPES,
     auto_bind_keyframe_characters,
     load_cast_bindings,
     script_keyframe_lines,
@@ -105,9 +106,14 @@ class KeyframeService:
     def __init__(self) -> None:
         self._project_service = ProjectService()
 
-    async def _assert_keyframe_owned(self, session, keyframe_id: uuid.UUID, ctx):
+    async def _assert_keyframe_owned(
+        self, session, keyframe_id: uuid.UUID, ctx, *, lock=False
+    ):
         """关键帧须存在且所属项目归当前用户。"""
-        keyframe = await KeyframeRepository(session).get(keyframe_id)
+        repo = KeyframeRepository(session)
+        keyframe = await (
+            repo.get_for_update(keyframe_id) if lock else repo.get(keyframe_id)
+        )
         if keyframe is None:
             bad_except("关键帧不存在")
         await self._project_service._assert_owned(session, keyframe.project_id, ctx)
@@ -163,6 +169,9 @@ class KeyframeService:
             entry = row.to_dict()
             entry["character_name"] = character.name if character else None
             entry["character_avatar"] = character.avatar_file if character else None
+            entry["is_scene"] = bool(
+                character and character.role_type in SCENERY_ROLE_TYPES
+            )
             entry["script_name"] = casting_script_names.get(
                 (project_by_keyframe.get(row.keyframe_id), row.character_id)
             )
@@ -207,54 +216,54 @@ class KeyframeService:
             )
             return await self._with_characters(session, keyframes), total
 
+    async def _shot_lines(self, session, keyframe, cache: dict):
+        key = (keyframe.project_id, keyframe.script_id)
+        if key not in cache:
+            repo = ScriptRepository(session)
+            script = await repo.get(keyframe.script_id) if keyframe.script_id else None
+            if not script or script.project_id != keyframe.project_id:
+                script = await repo.get_current(keyframe.project_id)
+            cache[key] = script_keyframe_lines(script.content if script else None)
+        return cache[key]
+
     async def auto_bind_characters(self, ctx, project_id: uuid.UUID) -> dict:
-        """为项目内尚无出场角色的关键帧自动写入角色（保留手工绑定）。"""
+        """补齐关键帧的人物与场景绑定，保留既有设置。"""
         if not ctx.user_id:
             bad_except("关键帧自动写入出场角色仅支持用户通道调用")
         async with get_session() as session:
             await self._project_service._assert_owned(session, project_id, ctx)
-            keyframes = await KeyframeRepository(session).list_all_by_project(
-                project_id
-            )
+            repo = KeyframeRepository(session)
+            await repo.lock_project_generation(project_id)
+            keyframes = await repo.list_all_by_project(project_id)
             result = {
                 "scanned_count": len(keyframes),
-                "unbound_count": 0,
                 "bound_count": 0,
                 "character_count": 0,
+                "scene_count": 0,
             }
             if not keyframes:
                 return result
 
-            existing_rows = await KeyframeCharacterRepository(
-                session
-            ).list_by_keyframes([keyframe.id for keyframe in keyframes])
-            bound_ids = {row.keyframe_id for row in existing_rows}
-            unbound = [
-                keyframe for keyframe in keyframes if keyframe.id not in bound_ids
-            ]
-            result["unbound_count"] = len(unbound)
-            if not unbound:
-                return result
-
             bindings = await load_cast_bindings(session, project_id)
-            if not bindings:
-                return result
-
-            script = await ScriptRepository(session).get_current(project_id)
-            script_lines = script_keyframe_lines(script.content if script else "")
-            for keyframe in unbound:
-                count = await auto_bind_keyframe_characters(
+            script_cache = {}
+            for candidate in sorted(keyframes, key=lambda row: row.id):
+                keyframe = await KeyframeRepository(session).get_for_update(
+                    candidate.id
+                )
+                if keyframe is None or keyframe.status == StoryKeyframeStatus.ARCHIVED:
+                    continue
+                people, scenes = await auto_bind_keyframe_characters(
                     session,
                     keyframe.id,
                     [keyframe.name, keyframe.prompt],
                     keyframe.scene_no,
                     keyframe.shot_no,
                     bindings,
-                    script_lines,
+                    await self._shot_lines(session, keyframe, script_cache),
                 )
-                if count:
-                    result["bound_count"] += 1
-                    result["character_count"] += count
+                result["bound_count"] += bool(people or scenes)
+                result["character_count"] += people
+                result["scene_count"] += scenes
             await session.commit()
             return result
 
@@ -311,7 +320,9 @@ class KeyframeService:
         if ext not in IMAGE_EXTENSIONS:
             bad_except(f"不支持的图片类型: {ext}")
         async with get_session() as session:
-            keyframe = await self._assert_keyframe_owned(session, keyframe_id, ctx)
+            keyframe = await self._assert_keyframe_owned(
+                session, keyframe_id, ctx, lock=True
+            )
             project = await ProjectRepository(session).get(keyframe.project_id)
             old_file = keyframe.image_file
             relative = (
@@ -348,13 +359,28 @@ class KeyframeService:
         keyframe_id: uuid.UUID,
         size: str | None = None,
         quality: str | None = None,
+        *,
+        only_missing: bool = False,
     ) -> dict:
-        """根据提示词与已设置的出场角色（形象立绘与局部描述）生成关键帧图片。"""
         if not ctx.user_id:
             bad_except("关键帧生图仅支持用户通道调用")
 
         async with get_session() as session:
             keyframe = await self._assert_keyframe_owned(session, keyframe_id, ctx)
+            repo = KeyframeRepository(session)
+            await repo.lock_project_generation(keyframe.project_id)
+            keyframe = await repo.get_for_update(keyframe_id)
+            if keyframe is None:
+                bad_except("关键帧不存在")
+            if only_missing and (
+                keyframe.image_file
+                or keyframe.status
+                in (StoryKeyframeStatus.ARCHIVED, StoryKeyframeStatus.GENERATING)
+            ):
+                return {**keyframe.to_dict(), "skipped": True}
+            if keyframe.status == StoryKeyframeStatus.ARCHIVED:
+                bad_except("已归档的关键帧不能生图")
+            original_image = keyframe.image_file
             prompt = (keyframe.prompt or "").strip()
             if not prompt:
                 bad_except("该关键帧缺少出图提示词，请先编辑补全")
@@ -386,7 +412,18 @@ class KeyframeService:
                     f"本项目关键帧生图并发已达上限（最多支持 {MAX_CONCURRENT_KEYFRAME_TASKS} 个并发线程生成），请稍候"
                 )
 
-            # 汇总关键帧绑定的出场角色与立绘
+            bindings = await load_cast_bindings(session, project.id)
+            if any(binding["is_scene"] for binding in bindings):
+                await auto_bind_keyframe_characters(
+                    session,
+                    keyframe.id,
+                    [keyframe.name, prompt],
+                    keyframe.scene_no,
+                    keyframe.shot_no,
+                    bindings,
+                    await self._shot_lines(session, keyframe, {}),
+                    scenes_only=True,
+                )
             kfc_repo = KeyframeCharacterRepository(session)
             char_repo = CharacterRepository(session)
             art_repo = CharacterArtRepository(session)
@@ -401,6 +438,7 @@ class KeyframeService:
             reference_images: list[str] = []
 
             char_descs: list[str] = []
+            scene_descs: list[str] = []
             for entry in kfc_list:
                 character = await char_repo.get(entry.character_id)
                 if not character:
@@ -434,14 +472,24 @@ class KeyframeService:
                 if entry.character_prompt and entry.character_prompt.strip():
                     char_detail.append(f"镜头状态：{entry.character_prompt.strip()}")
 
-                if char_detail:
-                    char_descs.append(f"{char_name}（{'；'.join(char_detail)}）")
-                else:
-                    char_descs.append(char_name)
+                is_scene = character.role_type in SCENERY_ROLE_TYPES
+                descs = scene_descs if is_scene else char_descs
+                if art_file in reference_images:
+                    char_detail.append(f"参考图{reference_images.index(art_file) + 1}")
+                descs.append(
+                    f"{char_name}（{'；'.join(char_detail)}）"
+                    if char_detail
+                    else char_name
+                )
 
             effective_prompt = prompt
             if char_descs:
-                effective_prompt = f"{prompt}\n出场角色：{'、'.join(char_descs)}"
+                effective_prompt += f"\n出场角色：{'、'.join(char_descs)}"
+            if scene_descs:
+                effective_prompt += (
+                    f"\n场景参考图与设定：{'、'.join(scene_descs)}。"
+                    "场景参考仅用于环境布局、建筑材质与光影，不作为人物参考；按镜头提示词构图。"
+                )
 
             gen_task = await GenerationTaskRepository(session).create(
                 task_id=uuid7(),
@@ -462,6 +510,8 @@ class KeyframeService:
                 status=StoryTaskStatus.GENERATING.value,
             )
 
+            gen_task.started_at = datetime.now(timezone.utc)
+            gen_task.progress = 10
             keyframe.status = StoryKeyframeStatus.GENERATING.value
             keyframe.generation_task_id = gen_task.id
             keyframe.updated_at = datetime.now(timezone.utc)
@@ -477,6 +527,7 @@ class KeyframeService:
                 size=size,
                 quality=quality,
                 reference_images=reference_images,
+                original_image=original_image,
             )
         )
         _keyframe_tasks[keyframe.id.hex] = task
@@ -495,23 +546,25 @@ class KeyframeService:
         size: str | None,
         quality: str | None,
         reference_images: list[str],
+        original_image: str | None,
     ) -> None:
-        async def _update_task(fields: dict) -> None:
-            async with get_session() as db:
-                row = await GenerationTaskRepository(db).get(gen_task_id)
-                if row is not None:
-                    await GenerationTaskRepository(db).update_fields(row, fields)
-                    await db.commit()
-
-        try:
-            await _update_task(
-                {
-                    "status": StoryTaskStatus.GENERATING.value,
-                    "progress": 10,
-                    "started_at": datetime.now(timezone.utc),
-                }
+        def is_current(keyframe) -> bool:
+            return bool(
+                keyframe
+                and keyframe.generation_task_id == gen_task_id
+                and keyframe.status == StoryKeyframeStatus.GENERATING
             )
 
+        async def finish(db, fields: dict) -> None:
+            repo = GenerationTaskRepository(db)
+            row = await repo.get(gen_task_id)
+            if row and row.status in repo.RUNNING_STATUSES:
+                await repo.update_fields(
+                    row, {**fields, "finished_at": datetime.now(timezone.utc)}
+                )
+            await db.commit()
+
+        try:
             contents = await asyncio.to_thread(
                 generate_image,
                 prompt,
@@ -527,15 +580,26 @@ class KeyframeService:
             old_file: str | None = None
             rel_path: str = ""
             async with get_session() as db:
-                keyframe = await KeyframeRepository(db).get(keyframe_id)
+                keyframe = await KeyframeRepository(db).get_for_update(keyframe_id)
                 project = await ProjectRepository(db).get(project_id)
-                if keyframe is None or project is None:
-                    await _update_task(
+                if (
+                    not is_current(keyframe)
+                    or project is None
+                    or keyframe.image_file != original_image
+                ):
+                    if is_current(keyframe):
+                        keyframe.status = (
+                            StoryKeyframeStatus.DONE.value
+                            if keyframe.image_file
+                            else StoryKeyframeStatus.FAILED.value
+                        )
+                        keyframe.updated_at = datetime.now(timezone.utc)
+                    await finish(
+                        db,
                         {
                             "status": StoryTaskStatus.CANCELLED.value,
-                            "finished_at": datetime.now(timezone.utc),
-                            "error_message": "关键帧或项目已被删除",
-                        }
+                            "error_message": "关键帧已变更，保留当前图片",
+                        },
                     )
                     return
 
@@ -554,7 +618,14 @@ class KeyframeService:
                 keyframe.image_file = rel_path
                 keyframe.status = StoryKeyframeStatus.DONE.value
                 keyframe.updated_at = datetime.now(timezone.utc)
-                await db.commit()
+                await finish(
+                    db,
+                    {
+                        "status": StoryTaskStatus.SUCCEEDED.value,
+                        "progress": 100,
+                        "result_image_file": rel_path,
+                    },
+                )
 
             if old_file:
 
@@ -566,60 +637,35 @@ class KeyframeService:
 
                 await asyncio.to_thread(_cleanup)
 
-            await _update_task(
-                {
-                    "status": StoryTaskStatus.SUCCEEDED.value,
-                    "progress": 100,
-                    "result_image_file": rel_path,
-                    "finished_at": datetime.now(timezone.utc),
-                }
-            )
             logger.info(
                 f"[STORY] 关键帧图片生成完成 keyframe={keyframe_id.hex} file={rel_path}"
             )
-        except asyncio.CancelledError:
-            logger.warning(f"[STORY] 关键帧图片生成被取消 keyframe={keyframe_id.hex}")
-            try:
-                async with get_session() as db:
-                    keyframe = await KeyframeRepository(db).get(keyframe_id)
-                    if (
-                        keyframe is not None
-                        and keyframe.status == StoryKeyframeStatus.GENERATING.value
-                    ):
-                        keyframe.status = StoryKeyframeStatus.FAILED.value
-                        keyframe.updated_at = datetime.now(timezone.utc)
-                        await db.commit()
-                await _update_task(
+        except (asyncio.CancelledError, Exception) as exc:
+            cancelled = isinstance(exc, asyncio.CancelledError)
+            async with get_session() as db:
+                keyframe = await KeyframeRepository(db).get_for_update(keyframe_id)
+                if is_current(keyframe):
+                    keyframe.status = StoryKeyframeStatus.FAILED.value
+                    keyframe.updated_at = datetime.now(timezone.utc)
+                await finish(
+                    db,
                     {
-                        "status": StoryTaskStatus.CANCELLED.value,
-                        "finished_at": datetime.now(timezone.utc),
-                        "error_message": "用户主动中止生成",
-                    }
+                        "status": StoryTaskStatus.CANCELLED.value
+                        if cancelled
+                        else StoryTaskStatus.FAILED.value,
+                        "error_message": "用户主动中止生成"
+                        if cancelled
+                        else str(exc)[:500],
+                    },
                 )
-            except Exception as inner_exc:
-                logger.error(
-                    f"[STORY] 关键帧取消终态落库失败 keyframe={keyframe_id.hex}: {inner_exc}"
-                )
-            raise
-        except Exception as exc:
+            if cancelled:
+                raise
             logger.error(
                 f"[STORY] 关键帧图片生成失败 keyframe={keyframe_id.hex}: {exc}"
             )
-            async with get_session() as db:
-                keyframe = await KeyframeRepository(db).get(keyframe_id)
-                if keyframe is not None:
-                    keyframe.status = StoryKeyframeStatus.FAILED.value
-                    keyframe.updated_at = datetime.now(timezone.utc)
-                    await db.commit()
-            await _update_task(
-                {
-                    "status": StoryTaskStatus.FAILED.value,
-                    "finished_at": datetime.now(timezone.utc),
-                    "error_message": str(exc)[:500],
-                }
-            )
         finally:
-            _keyframe_tasks.pop(keyframe_id.hex, None)
+            if _keyframe_tasks.get(keyframe_id.hex) is asyncio.current_task():
+                _keyframe_tasks.pop(keyframe_id.hex, None)
 
     async def stop(self, ctx, keyframe_id: uuid.UUID) -> bool:
         """中断/取消关键帧在途生成任务，释放项目级生成互斥锁。"""
@@ -627,7 +673,9 @@ class KeyframeService:
             bad_except("关键帧操作仅支持用户通道调用")
         cancelled = False
         async with get_session() as session:
-            keyframe = await self._assert_keyframe_owned(session, keyframe_id, ctx)
+            keyframe = await self._assert_keyframe_owned(
+                session, keyframe_id, ctx, lock=True
+            )
             task_id = keyframe.generation_task_id
 
             # 1. 尝试取消内存中运行的 asyncio 任务
@@ -691,14 +739,16 @@ class KeyframeService:
             bad_except("关键帧操作仅支持用户通道调用")
         stopped_count = 0
         async with get_session() as session:
-            project = await ProjectRepository(session).get(project_id)
-            if project is None:
-                bad_except("所属项目不存在")
-
-            # 1. 查找本项目下所有生成中的关键帧
-            stmt_kf = select(StoryKeyframe).where(
-                StoryKeyframe.project_id == project_id,
-                StoryKeyframe.status == StoryKeyframeStatus.GENERATING.value,
+            await self._project_service._assert_owned(session, project_id, ctx)
+            await KeyframeRepository(session).lock_project_generation(project_id)
+            stmt_kf = (
+                select(StoryKeyframe)
+                .where(
+                    StoryKeyframe.project_id == project_id,
+                    StoryKeyframe.status == StoryKeyframeStatus.GENERATING.value,
+                )
+                .order_by(StoryKeyframe.id)
+                .with_for_update()
             )
             generating_kfs = (await session.scalars(stmt_kf)).all()
             for kf in generating_kfs:
@@ -706,7 +756,6 @@ class KeyframeService:
                 if task and not task.done():
                     task.cancel()
                 kf.status = StoryKeyframeStatus.FAILED.value
-                kf.error_message = "用户主动中止生成"
                 kf.updated_at = datetime.now(timezone.utc)
                 stopped_count += 1
 
@@ -874,7 +923,9 @@ class KeyframeService:
     async def set_characters(self, ctx, keyframe_id: uuid.UUID, entries: list) -> dict:
         """整体设置关键帧出场角色（含参考立绘与局部描述），返回关键帧详情。"""
         async with get_session() as session:
-            keyframe = await self._assert_keyframe_owned(session, keyframe_id, ctx)
+            keyframe = await self._assert_keyframe_owned(
+                session, keyframe_id, ctx, lock=True
+            )
             await self._replace_characters(session, keyframe_id, entries, ctx)
             await session.commit()
             items = await self._with_characters(session, [keyframe])
@@ -883,7 +934,9 @@ class KeyframeService:
     async def delete(self, ctx, keyframe_id: uuid.UUID) -> None:
         """删除关键帧：清理出场角色与编排引用，重算项目计数。"""
         async with get_session() as session:
-            keyframe = await self._assert_keyframe_owned(session, keyframe_id, ctx)
+            keyframe = await self._assert_keyframe_owned(
+                session, keyframe_id, ctx, lock=True
+            )
             project = await ProjectRepository(session).get(keyframe.project_id)
             image_file = keyframe.image_file
             image_dir = (

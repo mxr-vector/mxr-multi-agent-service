@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agent.constants.enums.story import StoryProjectStatus, StoryKeyframeStatus
@@ -273,6 +274,19 @@ class KeyframeRepository:
         """按 id 获取关键帧。"""
         return await self.session.get(StoryKeyframe, keyframe_id)
 
+    async def lock_project_generation(self, project_id: uuid.UUID) -> None:
+        lock_key = int.from_bytes(project_id.bytes[-8:], signed=True)
+        await self.session.execute(select(func.pg_advisory_xact_lock(lock_key)))
+
+    async def get_for_update(self, keyframe_id: uuid.UUID) -> StoryKeyframe | None:
+        stmt = (
+            select(StoryKeyframe)
+            .where(StoryKeyframe.id == keyframe_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return await self.session.scalar(stmt)
+
     async def get_many(
         self, keyframe_ids: set[uuid.UUID]
     ) -> dict[uuid.UUID, StoryKeyframe]:
@@ -414,6 +428,21 @@ class KeyframeCharacterRepository:
             rows.append(row)
         await self.session.flush()
         return rows
+
+    async def append_for_keyframe(
+        self, keyframe_id: uuid.UUID, entries: list[dict], start: int
+    ) -> None:
+        if not entries:
+            return
+        stmt = pg_insert(StoryKeyframeCharacter).values(
+            [
+                {"keyframe_id": keyframe_id, "sequence": start + i, **entry}
+                for i, entry in enumerate(entries)
+            ]
+        )
+        await self.session.execute(
+            stmt.on_conflict_do_nothing(index_elements=["keyframe_id", "character_id"])
+        )
 
     async def list_by_keyframe(
         self, keyframe_id: uuid.UUID

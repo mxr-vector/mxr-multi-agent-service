@@ -82,6 +82,7 @@ class KeyframeGenerateImageRequest(BaseModel):
 
     size: Optional[str] = None
     quality: Optional[str] = None
+    only_missing: bool = False
 
 
 @router.get("/projects/{project_id}/keyframes")
@@ -137,7 +138,7 @@ async def auto_bind_keyframe_characters(
     project_id: uuid.UUID = Path(...),
     ctx: UserContext = Depends(get_user_context),
 ):
-    """按当前剧本与项目角色配置，为尚无出场角色的关键帧自动写入角色。"""
+    """按项目资产和镜头文本补齐角色与场景绑定。"""
     return R.success(data=await _keyframe_service.auto_bind_characters(ctx, project_id))
 
 
@@ -226,6 +227,7 @@ async def generate_keyframe_image(
             keyframe_id,
             size=payload.size,
             quality=payload.quality,
+            only_missing=payload.only_missing,
         )
     )
 

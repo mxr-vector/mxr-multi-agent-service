@@ -16,11 +16,14 @@ from database.story.character import CharacterArtRepository, CharacterRepository
 from database.story.project import KeyframeCharacterRepository, ProjectAssetRepository
 
 # 景物/建筑类资产不作为人物出场自动绑定
-_NON_CHARACTER_ROLE_TYPES = frozenset({"scenery", "building", "landscape"})
+SCENERY_ROLE_TYPES = frozenset({"scenery", "building", "landscape"})
 
 # 【角色1·林冲】/【林冲】等角色引用标记
 _CAST_BRACKET_RE = re.compile(r"【([^】]+)】")
 _CAST_ROLE_PREFIX_RE = re.compile(r"^(?:角色|人物)\s*\d+\s*[·．.、\-–—_\s]*")
+_SCENE_PREFIX_RE = re.compile(
+    r"^(?:场景|景物|建筑|风景)(?:\s*\d+\s*[·．.、\-–—_:：\s]*|\s*[·:：]\s*|\s+)"
+)
 _CAST_PAREN_RE = re.compile(r"[（(][^）)]*[）)]")
 
 # 剧本正文中的关键帧行：【关键帧 1-2】...
@@ -60,7 +63,7 @@ def match_cast_bindings(bindings: list[dict], text: str) -> list[dict]:
     markers: list[tuple[int, str, str]] = []
     for match in _CAST_BRACKET_RE.finditer(text):
         raw = match.group(1).strip()
-        cleaned = _clean_cast_marker(raw)
+        cleaned = _clean_cast_marker(_SCENE_PREFIX_RE.sub("", raw))
         if cleaned and not cleaned.startswith("关键帧"):
             markers.append((match.start(), raw, cleaned))
 
@@ -99,7 +102,7 @@ def match_cast_bindings(bindings: list[dict], text: str) -> list[dict]:
 async def load_cast_bindings(
     session: AsyncSession, project_id: uuid.UUID
 ) -> list[dict]:
-    """加载项目人物出演角色及其项目姓名/默认参考立绘。"""
+    """加载项目人物与景物资产及其别名、默认参考图。"""
     asset_repo = ProjectAssetRepository(session)
     rows = await asset_repo.list_by_type(project_id, "character")
     if not rows:
@@ -120,8 +123,6 @@ async def load_cast_bindings(
         character = characters.get(row.asset_id)
         if character is None:
             continue
-        if (character.role_type or "") in _NON_CHARACTER_ROLE_TYPES:
-            continue
         aliases: list[str] = []
         for candidate in (row.script_name, character.name):
             alias = (candidate or "").strip()
@@ -141,6 +142,7 @@ async def load_cast_bindings(
             {
                 "character_id": character.id,
                 "aliases": aliases,
+                "is_scene": character.role_type in SCENERY_ROLE_TYPES,
                 "character_art_id": chosen_art.id if chosen_art else None,
             }
         )
@@ -165,35 +167,39 @@ async def auto_bind_keyframe_characters(
     shot_no: int | None,
     bindings: list[dict],
     script_lines: dict[tuple[int, int], str],
-) -> int:
-    """为无出场角色的关键帧按镜头文本自动绑定人物，返回新增绑定数。"""
+    *,
+    scenes_only: bool = False,
+) -> tuple[int, int]:
     if not bindings:
-        return 0
+        return 0, 0
     kfc_repo = KeyframeCharacterRepository(session)
-    if await kfc_repo.list_by_keyframe(keyframe_id):
-        return 0
+    existing = await kfc_repo.list_by_keyframe(keyframe_id)
+    existing_ids = {row.character_id for row in existing}
+    scene_ids = {binding["character_id"] for binding in bindings if binding["is_scene"]}
+    has_people = bool(existing_ids - scene_ids)
 
     parts = [text.strip() for text in texts if text and text.strip()]
     if scene_no is not None and shot_no is not None:
         script_line = script_lines.get((int(scene_no), int(shot_no)))
         if script_line:
             parts.append(script_line)
-    if not parts:
-        return 0
-
-    matched = match_cast_bindings(bindings, "\n".join(parts))
-    if not matched:
-        return 0
-    await kfc_repo.replace_for_keyframe(
+    matched = [
+        binding
+        for binding in match_cast_bindings(bindings, "\n".join(parts))
+        if binding["character_id"] not in existing_ids
+        and (binding["is_scene"] or not (scenes_only or has_people))
+    ]
+    await kfc_repo.append_for_keyframe(
         keyframe_id,
         [
             {
                 "character_id": binding["character_id"],
                 "character_art_id": binding["character_art_id"],
-                "role": None,
-                "character_prompt": None,
+                "role": "background" if binding["is_scene"] else None,
             }
             for binding in matched
         ],
+        max((row.sequence for row in existing), default=-1) + 1,
     )
-    return len(matched)
+    scene_count = sum(binding["is_scene"] for binding in matched)
+    return len(matched) - scene_count, scene_count
