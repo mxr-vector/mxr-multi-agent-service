@@ -43,6 +43,7 @@ from service.story.cast_match import (
     load_cast_bindings,
     script_keyframe_lines,
 )
+from service.story.contract import correct_scenery_art_prompt
 from service.story.storage import (
     character_art_dir,
     keyframe_image_dir,
@@ -95,9 +96,11 @@ class SedimentService:
         """消息须存在且所属项目归属当前用户，返回 (消息, 项目)。"""
         from service.story.art import ArtGenerationService
 
-        message, story_session, project = (
-            await ArtGenerationService()._assert_message_owned(db, message_id, ctx)
-        )
+        (
+            message,
+            story_session,
+            project,
+        ) = await ArtGenerationService()._assert_message_owned(db, message_id, ctx)
         return message, project
 
     def _load_card(self, message: StoryMessage) -> dict:
@@ -137,9 +140,17 @@ class SedimentService:
                 "antagonist",
                 "npc",
                 "other",
+                "scenery",
+                "building",
+                "landscape",
             ):
                 bad_except(f"角色类型非法: {updates['role_type']}")
             card.update(updates)
+            card["art_prompt"] = (
+                correct_scenery_art_prompt(card, (card.get("art_prompt") or "").strip())
+                or None
+            )
+            message.prompt = card["art_prompt"]
             message.params = {
                 **(message.params or {}),
                 CARD_DATA_KEY: card,
@@ -1206,7 +1217,10 @@ class SedimentService:
 
         from agent.constants.enums.chat import ChatRole
         from database.story.session import SessionRepository
-        from service.story.contract import extract_characters_from_script
+        from service.story.contract import (
+            extract_characters_from_script,
+            is_pure_scenery,
+        )
         from service.story.session import StorySessionService
 
         async with get_session() as db:
@@ -1237,7 +1251,17 @@ class SedimentService:
             if not script_text:
                 bad_except("会话中暂无可用剧本，请先生成剧本")
 
-            cards = extract_characters_from_script(script_text)
+            scenery_params = (
+                params_snapshot
+                if {"style_key", "mode"} & params_snapshot.keys()
+                else {
+                    **(project.production_params or {}),
+                    "style_key": project.style_key,
+                }
+            )
+            cards = extract_characters_from_script(
+                script_text, pure_scenery=is_pure_scenery(scenery_params)
+            )
             if not cards:
                 bad_except(
                     "未能从剧本中识别出角色，请确认剧本中包含人物小传或主要角色说明"

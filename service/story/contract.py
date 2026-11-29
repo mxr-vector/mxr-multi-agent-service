@@ -26,16 +26,27 @@ _CARD_FIELDS = (
     "art_prompt",
     "negative_prompt",
 )
+_SCENERY_ROLE_TYPES = {"scenery", "building", "landscape"}
 _ROLE_TYPES = {
     "protagonist",
     "supporting",
     "antagonist",
     "npc",
     "other",
-    "scenery",
-    "building",
-    "landscape",
+    *_SCENERY_ROLE_TYPES,
 }
+_SCENERY_HEADING = r"视觉亮点与空间设计|场景与空间设计|景物与建筑设定|场景建筑|空间设计|景物设定|核心景物|场景设定"
+_SCENERY_MARKER_RE = re.compile(r"^(?:\d+[.、]\s*)?【(景物|建筑)(?=\d|[】·\s])")
+_PORTRAIT_LAYOUT_RE = re.compile(
+    r"(?:人物|角色)(?:立绘)?四视图|(?:半身)?大头照|五官(?:轮廓|特写)|(?:面部|人脸)特写|"
+    r"全身正[、/／]?侧[、/／]?背|全身正面.{0,16}全身侧面.{0,16}全身背面|同一人物一致性|"
+    r"character turnaround|facial consistency",
+    re.IGNORECASE,
+)
+_NEGATED_LAYOUT_RE = re.compile(
+    r"不用|不要|不使用|无需|无|禁止|严禁|避免|排除|\b(?:no|not|without|avoid)\b",
+    re.IGNORECASE,
+)
 _MAX_CARDS = 8
 
 # 尾逗号（对象/数组最后一项后）；多逗号（`,,`）单独坍缩
@@ -174,7 +185,8 @@ def classify_entity_type(
     if role_type in ("building", "architecture"):
         return "building"
     if role_type in ("scenery", "landscape"):
-        # 进一步按名称和细节微调是建筑空间还是自然风光
+        if role_type == "landscape":
+            return "scenery"
         text_check = f"{name} {appearance}"
         building_hints = (
             "城",
@@ -467,7 +479,47 @@ def build_entity_art_prompt(
         return art_prompt, negative_prompt, assigned_role
 
 
-def _normalize_card(item) -> dict | None:
+def is_pure_scenery(params: dict) -> bool:
+    return params.get("style_key") == "scenery" or params.get("mode") == "scenery"
+
+
+def _uses_portrait_layout(prompt: str) -> bool:
+    for clause in re.split(r"[。；;\n]", prompt):
+        for match in _PORTRAIT_LAYOUT_RE.finditer(clause):
+            prefix = re.split(r"[，,：:]", clause[: match.start()])[-1]
+            if not _NEGATED_LAYOUT_RE.search(prefix):
+                return True
+    return False
+
+
+def _build_scenery_prompt(
+    name: str, appearance: str, role_type: str
+) -> tuple[str, str, str]:
+    if _uses_portrait_layout(appearance):
+        appearance = ""
+    return build_entity_art_prompt(name, appearance, role_type=role_type)
+
+
+def correct_scenery_art_prompt(
+    card: dict, prompt: str, *, pure_scenery: bool = False
+) -> str:
+    name = card.get("name")
+    role_type = card.get("role_type")
+    if not name or (not pure_scenery and role_type not in _SCENERY_ROLE_TYPES):
+        return prompt
+    if role_type not in _SCENERY_ROLE_TYPES:
+        role_type = "scenery"
+    if prompt and not _uses_portrait_layout(prompt):
+        return prompt
+    current_prompt = (card.get("art_prompt") or "").strip()
+    if current_prompt and not _uses_portrait_layout(current_prompt):
+        return current_prompt
+    return _build_scenery_prompt(name, card.get("appearance_prompt") or "", role_type)[
+        0
+    ]
+
+
+def _normalize_card(item, *, pure_scenery: bool = False) -> dict | None:
     """单卡规范化：name 必填非空；dict 字段收敛为 dict、文本字段收敛为 str。"""
     if not isinstance(item, dict):
         return None
@@ -478,6 +530,8 @@ def _normalize_card(item) -> dict | None:
     role_type = str(role_type).strip() if role_type else None
     if role_type not in _ROLE_TYPES:
         role_type = None
+    if pure_scenery and role_type not in _SCENERY_ROLE_TYPES:
+        role_type = "scenery"
 
     def _as_dict(value) -> dict:
         return dict(value) if isinstance(value, dict) else {}
@@ -492,26 +546,16 @@ def _normalize_card(item) -> dict | None:
     art_prompt = _as_str(item.get("art_prompt"))
     negative_prompt = _as_str(item.get("negative_prompt"))
 
-    # 如果缺少出图提示词，或提示词与建筑/风景类型错位（如建筑实体被套用了人物四视图），自动纠偏重构
     entity_type = classify_entity_type(
         name, appearance_prompt or "", profile, visual_profile, role_type
     )
     if entity_type in ("building", "scenery"):
-        if not art_prompt or any(
-            hp in art_prompt
-            for hp in (
-                "角色立绘四视图",
-                "半身大头照",
-                "五官轮廓",
-                "全身正面、全身侧面、全身背面",
+        if role_type not in _SCENERY_ROLE_TYPES:
+            role_type = entity_type
+        if not art_prompt or _uses_portrait_layout(art_prompt):
+            art_prompt, negative_prompt, _ = _build_scenery_prompt(
+                name, appearance_prompt or "", role_type
             )
-        ):
-            art_prompt, default_neg, inferred_role = build_entity_art_prompt(
-                name, appearance_prompt or "", profile, visual_profile, role_type
-            )
-            negative_prompt = negative_prompt or default_neg
-            if not role_type:
-                role_type = inferred_role
     elif not art_prompt:
         art_prompt, default_neg, inferred_role = build_entity_art_prompt(
             name, appearance_prompt or "", profile, visual_profile, role_type
@@ -527,7 +571,9 @@ def _normalize_card(item) -> dict | None:
     return card
 
 
-def extract_characters_from_script(script_text: str) -> list[dict]:
+def extract_characters_from_script(
+    script_text: str, *, pure_scenery: bool = False
+) -> list[dict]:
     """从剧本正文（人物小传、角色介绍或场景建筑亮点）兜底提取结构化角色/景物卡。"""
     if not script_text:
         return []
@@ -537,16 +583,27 @@ def extract_characters_from_script(script_text: str) -> list[dict]:
     patterns = [
         r"(?:##\s*|\b)[四4][、.\s]*人物小传[\s\S]*?(?=(?:##\s*|\b)[五5][、.\s]*剧本大纲|(?:##\s*|\b)[六6][、.\s]*剧本正文|\Z)",
         r"(?:##\s*|\b)(?:人物小传|主要角色|角色设定|角色列表|出演角色)[\s\S]*?(?=(?:##\s*|\b)(?:剧本大纲|分镜大纲|分镜头大纲|剧本正文|正文)|\Z)",
-        r"(?:##\s*|\b)[四4][、.\s]*(?:视觉亮点与空间设计|场景与空间设计|景物与建筑设定|空间设计|景物设定)[\s\S]*?(?=(?:##\s*|\b)[五5][、.\s]*(?:场景变换大纲|剧本大纲|分镜大纲)|(?:##\s*|\b)[六6][、.\s]*分镜正文|\Z)",
-        r"(?:##\s*|\b)(?:视觉亮点与空间设计|场景与空间设计|景物与建筑设定|场景建筑|空间设计|景物设定|核心景物|场景设定)[\s\S]*?(?=(?:##\s*|\b)(?:场景变换大纲|剧本大纲|分镜大纲|分镜正文|正文)|\Z)",
     ]
-    for pat in patterns:
-        m = re.search(pat, script_text)
-        if m:
-            bio_section = m.group(0)
-            break
+    scenery_section = False
+    if not pure_scenery:
+        for pat in patterns:
+            m = re.search(pat, script_text)
+            if m:
+                bio_section = m.group(0)
+                break
+    if bio_section is None:
+        match = re.search(
+            rf"(?m)^[ \t]*(?:#{{1,6}}[ \t]*)?\**(?:[四4][、. \t]*)?"
+            rf"(?:{_SCENERY_HEADING})\**[ \t]*[:：]?[ \t]*\r?$"
+            r"\n([\s\S]*?)(?=^[ \t]*(?:#{1,6}[ \t]*)?(?:[五六56][、. \t]*)?"
+            r"(?:场景变换大纲|剧本大纲|分镜大纲|分镜正文|剧本正文|正文)|\Z)",
+            script_text,
+        )
+        if match:
+            bio_section = match[1].strip()
+            scenery_section = True
 
-    search_text = bio_section if bio_section else script_text
+    search_text = bio_section if bio_section is not None else script_text
     split_pat = r"\n(?=(?:\*{0,2}【(?:角色|景物|建筑)?\d*】|\*{0,2}【[^】\n]+】|###+\s*【?[^】\n]+】?|\d+[\.、]\s*【?[^】\n]+】?))"
     blocks = re.split(split_pat, search_text)
 
@@ -573,6 +630,11 @@ def extract_characters_from_script(script_text: str) -> list[dict]:
             continue
 
         first_line = block.split("\n")[0].strip("*# -")
+        marker = _SCENERY_MARKER_RE.match(first_line)
+        if pure_scenery and not scenery_section and not marker:
+            continue
+        if (scenery_section or pure_scenery) and first_line.startswith("【角色"):
+            continue
         name = None
         m1 = re.search(r"【(?:角色|景物|建筑)?\d*】[·\s]*([^\s（(【】·]+)", first_line)
         if m1:
@@ -678,13 +740,19 @@ def extract_characters_from_script(script_text: str) -> list[dict]:
         ):
             default_role = "antagonist"
 
-        art_prompt, negative_prompt, role_type = build_entity_art_prompt(
-            name=name,
-            appearance=appearance,
-            profile=profile,
-            visual_profile=visual_profile,
-            role_type=default_role,
-        )
+        if marker or scenery_section:
+            scenery_role = "building" if marker and marker[1] == "建筑" else "scenery"
+            art_prompt, negative_prompt, role_type = _build_scenery_prompt(
+                name, appearance, scenery_role
+            )
+        else:
+            art_prompt, negative_prompt, role_type = build_entity_art_prompt(
+                name=name,
+                appearance=appearance,
+                profile=profile,
+                visual_profile=visual_profile,
+                role_type=default_role,
+            )
 
         characters.append(
             {
@@ -699,7 +767,7 @@ def extract_characters_from_script(script_text: str) -> list[dict]:
         )
 
     # 若未能从小传解析出角色，尝试从出场人物或正文锚点提取
-    if not characters:
+    if not characters and not (pure_scenery or scenery_section):
         cast_match = re.search(r"出场人物[：:]\s*([^\n\r]+)", script_text)
         if cast_match:
             raw_cast = cast_match.group(1)
@@ -732,16 +800,20 @@ def extract_characters_from_script(script_text: str) -> list[dict]:
 
     if not characters:
         matches = re.findall(
-            r"【(?:角色|景物|建筑)?\d*[·\s]+([^\s（(【】·]+)】", script_text
+            r"【(角色|景物|建筑)?\d*[·\s]+([^\s（(【】·]+)】", script_text
         )
-        for cand_name in matches:
+        for marker, cand_name in matches:
+            if (pure_scenery or scenery_section) and marker not in ("景物", "建筑"):
+                continue
             cand_name = cand_name.strip("【】*· ")
             cand_name = re.sub(r"[（(][^）)]*[）)]", "", cand_name).strip()
             if cand_name and cand_name not in seen_names and len(cand_name) <= 10:
                 seen_names.add(cand_name)
+                role_type = {"建筑": "building", "景物": "scenery"}.get(marker)
                 art_prompt, neg_prompt, r_type = build_entity_art_prompt(
                     cand_name,
-                    role_type="protagonist" if not characters else "supporting",
+                    role_type=role_type
+                    or ("protagonist" if not characters else "supporting"),
                 )
                 characters.append(
                     {
@@ -884,14 +956,14 @@ def extract_project_roles(script_text: str) -> list[dict]:
     return _project_role_payload(names, role_types)
 
 
-def split_dual_track(full_text: str) -> DualTrack:
+def split_dual_track(full_text: str, *, pure_scenery: bool = False) -> DualTrack:
     """剥离尾部角色卡与关键帧 JSON 块，返回双轨解析结果（永不抛异常）。"""
     full_text = full_text or ""
     begin_index = full_text.rfind(CARDS_BEGIN)
     if begin_index < 0:
         script_text = full_text.strip()
         keyframes = _extract_keyframes_from_script(script_text)
-        cards = extract_characters_from_script(script_text)
+        cards = extract_characters_from_script(script_text, pure_scenery=pure_scenery)
         return DualTrack(
             script_text=script_text,
             cards=cards,
@@ -907,7 +979,7 @@ def split_dual_track(full_text: str) -> DualTrack:
     payload = _loads_tolerant(raw)
     if not isinstance(payload, dict):
         keyframes = _extract_keyframes_from_script(script_text)
-        cards = extract_characters_from_script(script_text)
+        cards = extract_characters_from_script(script_text, pure_scenery=pure_scenery)
         return DualTrack(
             script_text=script_text,
             cards=cards,
@@ -922,13 +994,13 @@ def split_dual_track(full_text: str) -> DualTrack:
     if not isinstance(raw_cards, list):
         raw_cards = []
     for item in raw_cards[:_MAX_CARDS]:
-        card = _normalize_card(item)
+        card = _normalize_card(item, pure_scenery=pure_scenery)
         if card is not None:
             cards.append(card)
 
     # 如果 JSON 中未产出角色卡，从剧本正文兜底提取
     if not cards:
-        cards = extract_characters_from_script(script_text)
+        cards = extract_characters_from_script(script_text, pure_scenery=pure_scenery)
 
     raw_keyframes = payload.get("keyframes")
     keyframes: list[dict] = []

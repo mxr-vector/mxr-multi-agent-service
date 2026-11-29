@@ -32,6 +32,7 @@ from database.story.session import (
 )
 from exception.bad_except import bad_except
 from model.image.factory import OUTPUT_FORMAT, generate_image
+from service.story.contract import correct_scenery_art_prompt, is_pure_scenery
 from service.story.session import (
     register_generation,
     release_session,
@@ -86,7 +87,11 @@ class ArtGenerationService:
                 card = (message.params or {}).get(CARD_DATA_KEY)
                 if not isinstance(card, dict):
                     bad_except("该消息不是可生成的角色卡")
-                prompt = (card.get("art_prompt") or "").strip()
+                prompt = correct_scenery_art_prompt(
+                    card,
+                    (card.get("art_prompt") or "").strip(),
+                    pure_scenery=is_pure_scenery(message.params or {}),
+                )
                 if not prompt:
                     bad_except("该角色卡缺少出图提示词，请先编辑补全")
                 if await GenerationTaskRepository(db).has_running(project.id):
@@ -182,7 +187,7 @@ class ArtGenerationService:
         quality: str | None = None,
         reference_images: list[str] | None = None,
     ) -> dict:
-        """直接在会话中根据提示词发起人物立绘生成任务。"""
+        """直接在会话中根据提示词发起生图任务。"""
         if not ctx.user_id:
             bad_except("立绘生成仅支持用户通道调用")
         prompt = (prompt or "").strip()
@@ -202,6 +207,26 @@ class ArtGenerationService:
             reserve_session(session_hex)
             try:
                 message_repo = MessageRepository(db)
+                if card_message_id:
+                    source = await message_repo.get(card_message_id)
+                    if (
+                        not source
+                        or source.session_id != session_id
+                        or source.kind
+                        not in (
+                            StoryMessageKind.CHARACTER.value,
+                            StoryMessageKind.KEYFRAME.value,
+                        )
+                    ):
+                        bad_except("关联卡片不存在或不属于当前会话")
+                    source_params = source.params or {}
+                    card = source_params.get(CARD_DATA_KEY)
+                    if source.kind == StoryMessageKind.CHARACTER.value and isinstance(
+                        card, dict
+                    ):
+                        prompt = correct_scenery_art_prompt(
+                            card, prompt, pure_scenery=is_pure_scenery(source_params)
+                        )
                 # 记录用户请求指令消息
                 user_seq = await message_repo.next_sequence(session_id)
                 user_content = (

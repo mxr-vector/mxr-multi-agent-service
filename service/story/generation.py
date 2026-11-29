@@ -47,7 +47,12 @@ from database.story.session import (
     SessionRepository,
 )
 from exception.bad_except import bad_except
-from service.story.contract import CARDS_BEGIN, CARDS_END, split_dual_track
+from service.story.contract import (
+    CARDS_BEGIN,
+    CARDS_END,
+    is_pure_scenery,
+    split_dual_track,
+)
 from service.story.session import (
     StorySessionService,
     cancel_generation,
@@ -152,10 +157,11 @@ class StoryGenerationService:
         reserve_session(session_hex)
         try:
             async with get_session() as session:
-                story_session, project = (
-                    await self._session_service._assert_session_owned(
-                        session, session_id, ctx
-                    )
+                (
+                    story_session,
+                    project,
+                ) = await self._session_service._assert_session_owned(
+                    session, session_id, ctx
                 )
                 task_repo = GenerationTaskRepository(session)
                 # 项目级互斥（任务表在途检查，覆盖多会话并发场景）
@@ -611,7 +617,9 @@ class StoryGenerationService:
             full_text = f"{continuation_base}{''.join(answer_parts)}"
             duration_ms = round((time.monotonic() - started_at) * 1000)
             # 双轨剥离：剧本文本 + 角色卡（解析失败降级纯剧本，不阻断）
-            track = split_dual_track(full_text)
+            track = split_dual_track(
+                full_text, pure_scenery=is_pure_scenery(params_snapshot)
+            )
             await self._finalize_success(
                 session_id=session_id,
                 project_id=project_id,

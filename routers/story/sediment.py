@@ -52,7 +52,16 @@ class CardEditRequest(BaseModel):
 
     name: Optional[str] = None
     role_type: Optional[
-        Literal["protagonist", "supporting", "antagonist", "npc", "other"]
+        Literal[
+            "protagonist",
+            "supporting",
+            "antagonist",
+            "npc",
+            "other",
+            "scenery",
+            "building",
+            "landscape",
+        ]
     ] = None
     profile: Optional[dict] = None
     visual_profile: Optional[dict] = None
