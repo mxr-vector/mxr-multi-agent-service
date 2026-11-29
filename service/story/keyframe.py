@@ -226,6 +226,21 @@ class KeyframeService:
             cache[key] = script_keyframe_lines(script.content if script else None)
         return cache[key]
 
+    async def _bind_keyframe_cast(
+        self, session, keyframe, bindings: list[dict], script_cache: dict
+    ) -> tuple[int, int]:
+        if not bindings:
+            return 0, 0
+        return await auto_bind_keyframe_characters(
+            session,
+            keyframe.id,
+            [keyframe.name, keyframe.prompt],
+            keyframe.scene_no,
+            keyframe.shot_no,
+            bindings,
+            await self._shot_lines(session, keyframe, script_cache),
+        )
+
     async def auto_bind_characters(self, ctx, project_id: uuid.UUID) -> dict:
         """补齐关键帧的人物与场景绑定，保留既有设置。"""
         if not ctx.user_id:
@@ -252,14 +267,8 @@ class KeyframeService:
                 )
                 if keyframe is None or keyframe.status == StoryKeyframeStatus.ARCHIVED:
                     continue
-                people, scenes = await auto_bind_keyframe_characters(
-                    session,
-                    keyframe.id,
-                    [keyframe.name, keyframe.prompt],
-                    keyframe.scene_no,
-                    keyframe.shot_no,
-                    bindings,
-                    await self._shot_lines(session, keyframe, script_cache),
+                people, scenes = await self._bind_keyframe_cast(
+                    session, keyframe, bindings, script_cache
                 )
                 result["bound_count"] += bool(people or scenes)
                 result["character_count"] += people
@@ -300,6 +309,8 @@ class KeyframeService:
                 await self._replace_characters(
                     session, keyframe.id, payload.characters, ctx
                 )
+            bindings = await load_cast_bindings(session, project_id)
+            await self._bind_keyframe_cast(session, keyframe, bindings, {})
             project_repo = ProjectRepository(session)
             project = await project_repo.get(project_id)
             await project_repo.recount_assets(project)
@@ -413,17 +424,7 @@ class KeyframeService:
                 )
 
             bindings = await load_cast_bindings(session, project.id)
-            if any(binding["is_scene"] for binding in bindings):
-                await auto_bind_keyframe_characters(
-                    session,
-                    keyframe.id,
-                    [keyframe.name, prompt],
-                    keyframe.scene_no,
-                    keyframe.shot_no,
-                    bindings,
-                    await self._shot_lines(session, keyframe, {}),
-                    scenes_only=True,
-                )
+            await self._bind_keyframe_cast(session, keyframe, bindings, {})
             kfc_repo = KeyframeCharacterRepository(session)
             char_repo = CharacterRepository(session)
             art_repo = CharacterArtRepository(session)

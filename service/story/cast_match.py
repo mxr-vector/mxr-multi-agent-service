@@ -167,8 +167,6 @@ async def auto_bind_keyframe_characters(
     shot_no: int | None,
     bindings: list[dict],
     script_lines: dict[tuple[int, int], str],
-    *,
-    scenes_only: bool = False,
 ) -> tuple[int, int]:
     if not bindings:
         return 0, 0
@@ -187,7 +185,7 @@ async def auto_bind_keyframe_characters(
         binding
         for binding in match_cast_bindings(bindings, "\n".join(parts))
         if binding["character_id"] not in existing_ids
-        and (binding["is_scene"] or not (scenes_only or has_people))
+        and (binding["is_scene"] or not has_people)
     ]
     await kfc_repo.append_for_keyframe(
         keyframe_id,

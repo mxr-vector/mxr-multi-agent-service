@@ -244,7 +244,7 @@ async function handleGenerateImage(keyframe: StoryKeyframeVO) {
       .join("\n");
     await ElMessageBox.confirm(
       [keyframe.image_file && "生成成功后将替换当前图片。", details,
-        "出图前会补充与镜头匹配的项目场景。是否开始生成？"].filter(Boolean).join("\n"),
+        "出图前将自动匹配项目角色和场景，保留已有绑定。是否开始生成？"].filter(Boolean).join("\n"),
       keyframe.image_file ? "重新生成关键帧图片" : "生成关键帧图片",
       { confirmButtonText: "开始生成", cancelButtonText: "取消", type: keyframe.image_file ? "warning" : "info" }
     );
@@ -254,8 +254,9 @@ async function handleGenerateImage(keyframe: StoryKeyframeVO) {
 
   generatingImageMap[keyframe.id] = true;
   try {
-    await keyframeApi.generateImage(keyframe.id);
-    keyframe.status = "generating";
+    const res = await keyframeApi.generateImage(keyframe.id);
+    const current = list.value.find((item) => item.id === keyframe.id);
+    if (current && res.data) Object.assign(current, res.data);
     ElMessage.success(`已发起关键帧「${keyframe.name || numbering(keyframe)}」生成任务`);
     checkAndStartPolling();
     emit("changed");
@@ -1146,7 +1147,7 @@ function numbering(keyframe: StoryKeyframeVO): string {
               </div>
             </div>
           </div>
-          <span v-else class="muted">创建后可在编辑关键帧时绑定出场角色</span>
+          <span v-else class="muted">保存时按镜头内容自动匹配项目角色和场景，创建后可在编辑中调整</span>
         </el-form-item>
       </el-form>
       <template #footer>

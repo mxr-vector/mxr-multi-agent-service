@@ -97,6 +97,29 @@ class KeyframeResumeTest(unittest.IsolatedAsyncioTestCase):
                 )
                 unlink.assert_not_called()
 
+    async def test_automatic_binding_matches_people_and_scenes_from_shot_text(self):
+        person, scene, frame = uuid4(), uuid4(), uuid4()
+        art = uuid4()
+        bindings = [
+            dict(character_id=person, aliases=["林冲"], is_scene=False, character_art_id=art),
+            dict(character_id=scene, aliases=["山神庙"], is_scene=True, character_art_id=None),
+        ]
+        repo = NS(list_by_keyframe=AsyncMock(return_value=[]), append_for_keyframe=AsyncMock())
+        with patch.object(cast_match, "KeyframeCharacterRepository", return_value=repo):
+            result = await cast_match.auto_bind_keyframe_characters(
+                None, frame, ["雪夜远景"], 2, 1, bindings,
+                {(2, 1): "【角色1·林冲】走向【场景1·山神庙】"},
+            )
+        self.assertEqual(result, (1, 1))
+        repo.append_for_keyframe.assert_awaited_once_with(
+            frame,
+            [
+                dict(character_id=person, character_art_id=art, role=None),
+                dict(character_id=scene, character_art_id=None, role="background"),
+            ],
+            0,
+        )
+
     async def test_scene_binding_appends_without_changing_manual_character(self):
         person, scenery, other, art, frame = (uuid4() for _ in range(5))
         bindings = [
