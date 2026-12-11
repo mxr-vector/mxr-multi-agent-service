@@ -46,7 +46,7 @@ const editorFontSize = ref(15);
 const editorRef = ref<ExposeParam | null>(null);
 
 // 剧本分集规范模板
-const SCRIPT_TEMPLATE = `### 第1集（预估生成时长：15秒）
+const SCRIPT_TEMPLATE = `### 第1集（预估生成时长：45秒）
 
 **[场景]** 晨光初醒的旧书店，阳光透过斑驳玻璃照在落灰书架上。
 **[角色]** 林晚，神色迷茫地翻开桌上的泛黄日记本。
@@ -451,9 +451,9 @@ function scrollToEpisode(lineIndex: number) {
             <el-icon class="spec-icon"><InfoFilled /></el-icon>
             <span class="spec-title">剧本创作规范</span>
           </div>
-          <p class="spec-desc">每集需注明预估生成秒数（目前视频模型仅支持 15s 或 30s），例如：</p>
+          <p class="spec-desc">每集需注明预估生成秒数（与创作参数中选择的单集时长一致，如 45s），例如：</p>
           <div class="spec-example">
-            ### 第1集（预估生成时长：15秒）
+            ### 第1集（预估生成时长：45秒）
             <br />
             **[场景]** 繁华雨夜街道
             <br />
@@ -538,7 +538,7 @@ function scrollToEpisode(lineIndex: number) {
             placeholder="在此输入或编辑剧本文本（支持 Markdown 排版，可实时双栏预览）...
 
 示例规范：
-### 第1集（预估生成时长：15秒）
+### 第1集（预估生成时长：45秒）
 **[场景]** 晨光初醒的旧书店，阳光透过斑驳玻璃照在落灰书架上。
 **[角色]** 林晚，神色迷茫地翻开桌上的泛黄日记本。
 **[旁白]** 那是故事开始的第一天。

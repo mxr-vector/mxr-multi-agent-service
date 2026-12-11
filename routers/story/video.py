@@ -65,7 +65,11 @@ class ChapterVideoGenerateRequest(BaseModel):
     use_images: bool = True
     resolution: Optional[str] = None
     ratio: Optional[str] = None
-    duration: Optional[int] = Field(default=None, ge=2, le=30)
+    duration: Optional[int] = Field(
+        default=None,
+        ge=30,
+        description="片段时长（秒，须为系统字典 video_model_duration 中 30s 及以上的档位）",
+    )
 
 
 class VideoLinkCreateRequest(BaseModel):
@@ -76,7 +80,11 @@ class VideoLinkCreateRequest(BaseModel):
     prompt: Optional[str] = None
     resolution: Optional[str] = None
     ratio: Optional[str] = None
-    duration: Optional[int] = Field(default=None, ge=2, le=30)
+    duration: Optional[int] = Field(
+        default=None,
+        ge=30,
+        description="片段时长（秒，须为系统字典 video_model_duration 中 30s 及以上的档位）",
+    )
 
 
 @router.get("/projects/{project_id}/video-plan")
@@ -147,7 +155,7 @@ async def video_generation_options(
     ctx: UserContext = Depends(get_user_context),
 ):
     """生成面板公共配置：默认规格与并发上限（不含敏感凭证）。"""
-    return R.success(data=_video_generation_service.generation_options())
+    return R.success(data=await _video_generation_service.generation_options())
 
 
 @router.post("/videos/{video_id}/stop")

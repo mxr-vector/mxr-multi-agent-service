@@ -6,6 +6,7 @@
  */
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { useDictStore } from "@/stores/dictStore";
 import {
   storyAiApi,
   storyFileUrl,
@@ -33,6 +34,24 @@ export function readKeyframe(message: StoryMessageVO): StoryKeyframeCard | null 
 const MESSAGE_PAGE_SIZE = 100;
 
 export function useStoryAi(projectId: Ref<string>, project: Ref<{ style_key: string | null; production_params: Record<string, unknown> | null } | null>) {
+  const dictStore = useDictStore();
+
+  /** 单集时长档位（系统字典 video_model_duration，值为秒） */
+  function durationValues(): number[] {
+    return dictStore
+      .getOptions("video_model_duration")
+      .map((item) => Number(item.value))
+      .filter((value) => Number.isInteger(value) && value >= 30);
+  }
+
+  function defaultDuration(): number | null {
+    return durationValues()[0] ?? null;
+  }
+
+  function isDuration(value: unknown): value is number {
+    return typeof value === "number" && durationValues().includes(value);
+  }
+
   // ---------- 会话 ----------
   const sessions = ref<StorySessionVO[]>([]);
   const activeSessionId = shallowRef<string>("");
@@ -49,7 +68,7 @@ export function useStoryAi(projectId: Ref<string>, project: Ref<{ style_key: str
     style_key: "",
     aspect_ratio: "16:9",
     episodes: null,
-    episode_duration: 30,
+    episode_duration: null,
     tone: null,
   });
 
@@ -107,6 +126,7 @@ export function useStoryAi(projectId: Ref<string>, project: Ref<{ style_key: str
 
   /** 初始化：加载风格与最近活跃会话（无会话则展示引导），制作参数记忆预填 */
   async function init() {
+    await dictStore.ensureLoaded();
     const styleRes = await storyAiApi.styles().catch(() => null);
     styles.value = styleRes?.data ?? [];
     const saved = project.value;
@@ -116,13 +136,15 @@ export function useStoryAi(projectId: Ref<string>, project: Ref<{ style_key: str
       form.value.style_key = savedKey;
       form.value.aspect_ratio = (params.aspect_ratio as string) ?? "16:9";
       form.value.episodes = (params.episodes as number) ?? null;
-      form.value.episode_duration = (params.episode_duration as number) ?? 30;
+      form.value.episode_duration = isDuration(params.episode_duration)
+        ? params.episode_duration
+        : defaultDuration();
       form.value.tone = (params.tone as string) ?? null;
     } else if (styles.value.length && !form.value.style_key) {
       form.value.style_key = styles.value[0].key;
       const ratios = styles.value[0].aspect_ratios ?? [];
       form.value.aspect_ratio = ratios.includes("16:9") ? "16:9" : ratios[0] ?? "16:9";
-      form.value.episode_duration = 30;
+      form.value.episode_duration = defaultDuration();
     }
     await loadSessions();
     const latest = await storyAiApi.latestSession(projectId.value).catch(() => null);
@@ -214,10 +236,9 @@ export function useStoryAi(projectId: Ref<string>, project: Ref<{ style_key: str
           ? params.aspect_ratio
           : form.value.aspect_ratio,
       episodes: typeof params.episodes === "number" ? params.episodes : null,
-      episode_duration:
-        storedDuration === 15 || storedDuration === 30
-          ? storedDuration
-          : form.value.episode_duration ?? 30,
+      episode_duration: isDuration(storedDuration)
+        ? storedDuration
+        : form.value.episode_duration ?? defaultDuration(),
       tone: typeof params.tone === "string" ? params.tone : null,
       mode: typeof params.mode === "string" ? params.mode : form.value.mode,
       image_file: primaryImage,

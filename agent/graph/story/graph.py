@@ -348,9 +348,7 @@ class StoryGraph:
             if key == "mode":
                 continue
             elif key == "episode_duration":
-                params_hint_items.append(
-                    f"- 每集生成时长: {value}秒（目前视频模型仅支持 15s 或 30s）"
-                )
+                params_hint_items.append(f"- 每集生成时长: {value}秒")
             elif key == "episodes":
                 params_hint_items.append(f"- 规划集数: {value}集")
             elif key == "aspect_ratio":

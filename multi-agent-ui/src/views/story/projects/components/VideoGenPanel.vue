@@ -6,7 +6,7 @@
  * 整章提示词。用户确认/编辑后「生成本章片段」，一次提交该章全部关键帧参考图，
  * 产出单个视频片段；完成后可下载，由用户外部组装整片。
  */
-import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useDictStore } from "@/stores/dictStore";
@@ -54,6 +54,12 @@ const STATUS_TAG: Record<string, "info" | "warning" | "success" | "danger"> = {
 
 const resolutionOptions = computed(() => dictStore.getOptions("video_resolution"));
 const ratioOptions = computed(() => dictStore.getOptions("video_ratio"));
+const durationOptions = computed(() =>
+  dictStore
+    .getOptions("video_model_duration")
+    .map((item) => ({ value: Number(item.value), label: item.label }))
+    .filter((item) => Number.isInteger(item.value) && item.value >= 30)
+);
 
 const loading = ref(false);
 const plan = ref<StoryVideoPlan | null>(null);
@@ -70,11 +76,23 @@ const promptExpanded = reactive<Record<string, boolean>>({});
 // —— 生成规格（缺省取模型管理 video 角色 extra，改配置后下次打开生效） ——
 const resolution = ref("480P");
 const ratio = ref("adaptive");
-const duration = ref(5);
+const duration = ref<number | null>(null);
 const useImages = ref(true);
 const batchSubmitting = ref(false);
 const modelName = ref("");
 const maxConcurrent = ref(3);
+
+// 字典晚于面板加载时，补齐默认时长并收敛到字典档位
+watch(
+  durationOptions,
+  (options) => {
+    if (!options.length) return;
+    if (duration.value == null || !options.some((item) => item.value === duration.value)) {
+      duration.value = options[0].value;
+    }
+  },
+  { immediate: true }
+);
 
 async function loadVideoConfig() {
   try {
@@ -83,7 +101,10 @@ async function loadVideoConfig() {
     if (!options) return;
     if (options.resolution) resolution.value = options.resolution;
     if (options.ratio) ratio.value = options.ratio;
-    if (options.duration >= 2 && options.duration <= 30) {
+    if (
+      typeof options.duration === "number" &&
+      durationOptions.value.some((item) => item.value === options.duration)
+    ) {
       duration.value = options.duration;
     }
     modelName.value = options.model;
@@ -540,13 +561,18 @@ function goExport() {
           />
           <el-option v-if="!ratioOptions.length" label="自适应" value="adaptive" />
         </el-select>
-        <el-input-number
+        <el-select
           v-model="duration"
-          :min="2"
-          :max="30"
-          controls-position="right"
-          class="setting-duration"
-        />
+          class="setting-select setting-duration"
+          placeholder="片段时长"
+        >
+          <el-option
+            v-for="item in durationOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
         <el-switch v-model="useImages" active-text="关键帧作参考图" />
         <span class="gen-hint">各章任务并发排队，项目最多 {{ maxConcurrent }} 个同时生成</span>
       </div>

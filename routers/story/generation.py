@@ -11,7 +11,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, File, Path, Query, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from exception.bad_except import bad_except
 from service.story.generation import StoryGenerationService
@@ -46,15 +46,8 @@ class ScriptGenerateRequest(BaseModel):
     tone: Optional[str] = None
     episode_duration: Optional[int] = Field(
         default=None,
-        description="每集大致生成秒数（目前视频模型仅支持 15 或 30 秒，默认 30）",
+        description="每集大致生成秒数（取自系统字典 video_model_duration，默认首项）",
     )
-
-    @field_validator("episode_duration")
-    @classmethod
-    def validate_episode_duration(cls, v: Optional[int]) -> Optional[int]:
-        if v is not None and v not in (15, 30):
-            raise ValueError("单集生成时长目前仅支持 15 秒或 30 秒（15s 或 30s）")
-        return v
 
     mode: Optional[str] = Field(
         default="story",

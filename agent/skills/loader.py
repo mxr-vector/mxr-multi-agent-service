@@ -78,10 +78,6 @@ STYLE_REGISTRY: dict[str, StyleEntry] = {
                     "references/好剧本.md",
                     "优秀剧本范例（核心梗/故事梗概/一句话卖点的结构示范）",
                 ),
-                (
-                    "references/seedance-manual.md",
-                    "Seedance 2.0 平台手册与分镜提示词模板",
-                ),
                 ("references/分镜优化与声音设计.md", "分镜优化与声音设计进阶指南"),
                 ("references/优化分镜.md", "分镜优化速查"),
                 (
@@ -119,10 +115,6 @@ STYLE_REGISTRY: dict[str, StyleEntry] = {
                     "16:9 景物与场景建筑立绘专门规范：国风建筑、山水景物、道具设定图多视角排版与材质细节出图规则（景物立绘生成必读）",
                 ),
                 ("references/上美影原始提示词.txt", "上美影原始提示词素材与实测范例"),
-                (
-                    "references/seedance-manual.md",
-                    "Seedance 2.0 平台手册与分镜提示词模板（含上美影国风动画模板）",
-                ),
                 ("references/好剧本.md", "优秀剧本范例"),
             ),
         ),
@@ -150,10 +142,6 @@ STYLE_REGISTRY: dict[str, StyleEntry] = {
                     "16:9 景物与场景建筑立绘设计规范与出图公式（景物立绘生成必读）",
                 ),
                 ("references/好剧本.md", "优秀剧本范例"),
-                (
-                    "references/seedance-manual.md",
-                    "Seedance 2.0 平台手册与分镜提示词模板",
-                ),
             ),
         ),
         StyleEntry(
@@ -174,10 +162,6 @@ STYLE_REGISTRY: dict[str, StyleEntry] = {
                 (
                     "references/景物与场景建筑立绘设计规范.md",
                     "16:9 景物与场景建筑立绘专门规范：建筑、景物、地标与道具设定图多视角排版、材质肌理与无人物光影出图规则（景物立绘生成必读）",
-                ),
-                (
-                    "references/seedance-manual.md",
-                    "Seedance 2.0 平台手册与风景旅拍/空镜提示词模板",
                 ),
                 (
                     "references/分镜优化与声音设计.md",

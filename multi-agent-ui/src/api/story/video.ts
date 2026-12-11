@@ -160,7 +160,7 @@ export interface StoryVideoLinkCreatePayload {
   duration?: number;
 }
 
-/** 生成面板公共配置（后端 CFG.video.extra 兜底值，不含敏感凭证） */
+/** 生成面板公共配置（分辨率/画幅取模型 extra，时长取字典 video_model_duration 首项，不含敏感凭证） */
 export interface StoryVideoGenerationOptions {
   model: string;
   resolution: string;

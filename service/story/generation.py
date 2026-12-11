@@ -53,6 +53,7 @@ from service.story.contract import (
     is_pure_scenery,
     split_dual_track,
 )
+from service.story.duration import normalize_saved_duration, video_duration_options
 from service.story.session import (
     StorySessionService,
     cancel_generation,
@@ -129,6 +130,7 @@ class StoryGenerationService:
         payload_images = (
             list(images) if images else ([image_file] if image_file else [])
         )
+        duration_options = await video_duration_options()
 
         if action in ("new", "rewrite"):
             idea = (idea or "").strip()
@@ -143,6 +145,7 @@ class StoryGenerationService:
                 episode_duration,
                 mode,
                 payload_images,
+                duration_options,
             )
         else:
             # regenerate/continue：风格与参数以原 user 消息快照为准，稍后解析
@@ -262,7 +265,10 @@ class StoryGenerationService:
                             bad_except("未找到该回答对应的用户问题")
                         style, params_snapshot, payload_images = (
                             self._snapshot_from_user(
-                                origin_user, style_key, payload_images
+                                origin_user,
+                                style_key,
+                                payload_images,
+                                duration_options,
                             )
                         )
                         history_lines = self._history_lines(
@@ -400,6 +406,7 @@ class StoryGenerationService:
         episode_duration: int | None,
         mode: str | None,
         all_images: list[str],
+        duration_options: list[int],
     ) -> dict:
         """按本次请求参数构建制作参数快照（new/rewrite 使用）。"""
         if aspect_ratio and aspect_ratio not in style.aspect_ratios:
@@ -407,15 +414,18 @@ class StoryGenerationService:
                 f"画幅 {aspect_ratio} 不属于风格 {style.key}"
                 f"（可选：{'/'.join(style.aspect_ratios)}）"
             )
-        if episode_duration and episode_duration not in (15, 30):
-            bad_except("视频模型目前仅支持 15s 或 30s 时长（可选：15/30）")
+        if not duration_options:
+            bad_except("系统字典 video_model_duration 未配置 30s 及以上的可用时长")
+        if episode_duration is not None and episode_duration not in duration_options:
+            allowed = "/".join(str(item) for item in duration_options)
+            bad_except(f"单集生成时长仅支持 {allowed} 秒（字典 video_model_duration）")
         return {
             "style_key": style.key,
             "style_name": style.name,
             "aspect_ratio": aspect_ratio or style.aspect_ratios[0],
             "episodes": episodes,
             "tone": tone,
-            "episode_duration": episode_duration or 30,
+            "episode_duration": episode_duration or duration_options[0],
             "mode": mode or "story",
             "image_file": all_images[0] if all_images else None,
             "images": all_images,
@@ -426,6 +436,7 @@ class StoryGenerationService:
         origin_user,
         fallback_style_key: str,
         fallback_images: list[str],
+        duration_options: list[int],
     ) -> tuple:
         """从原 user 消息的 params 还原制作参数（regenerate/continue 使用）。
 
@@ -443,9 +454,9 @@ class StoryGenerationService:
         aspect_ratio = params.get("aspect_ratio")
         if aspect_ratio not in style.aspect_ratios:
             aspect_ratio = style.aspect_ratios[0]
-        episode_duration = params.get("episode_duration")
-        if episode_duration not in (15, 30):
-            episode_duration = 30
+        episode_duration = normalize_saved_duration(
+            params.get("episode_duration"), duration_options
+        )
         episodes = params.get("episodes")
         if not isinstance(episodes, int):
             episodes = None

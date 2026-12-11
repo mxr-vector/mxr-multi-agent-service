@@ -22,6 +22,13 @@ const imageQualityOptions = computed(() => dictStore.getOptions("image_quality")
 // 视频模型合成规格档位（字典 video_resolution / video_ratio，值即 extra 的存储值）
 const videoResolutionOptions = computed(() => dictStore.getOptions("video_resolution"));
 const videoRatioOptions = computed(() => dictStore.getOptions("video_ratio"));
+// 单次生成时长档位（字典 video_model_duration，值为秒）
+const videoDurationOptions = computed(() =>
+  dictStore
+    .getOptions("video_model_duration")
+    .map((item) => ({ value: Number(item.value), label: item.label }))
+    .filter((item) => Number.isInteger(item.value) && item.value >= 30)
+);
 
 const loading = ref(false);
 const list = ref<ModelConfig[]>([]);
@@ -248,7 +255,11 @@ function openEdit(config: ModelConfig) {
     image_quality: extraText(extra, "quality"),
     video_resolution: extraText(extra, "resolution"),
     video_ratio: extraText(extra, "ratio"),
-    video_duration: extraNumber(extra, "duration"),
+    // 站点只支持 30s 及以上；历史低于下限的配置在表单中清空
+    video_duration: (() => {
+      const value = extraNumber(extra, "duration");
+      return value != null && value >= 30 ? value : null;
+    })(),
     remark: config.remark ?? "",
   });
   dialogVisible.value = true;
@@ -489,12 +500,14 @@ onMounted(loadConfigs);
             </el-select>
           </el-form-item>
           <el-form-item label="时长(秒)">
-            <el-input-number
-              v-model="form.video_duration"
-              :min="1"
-              :max="30"
-              controls-position="right"
-            />
+            <el-select v-model="form.video_duration" placeholder="选择时长" clearable>
+              <el-option
+                v-for="item in videoDurationOptions"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
+            </el-select>
           </el-form-item>
         </template>
         <el-form-item label="备注">

@@ -5,7 +5,7 @@
  * 生成阶段各集独立并发生成，集间画面可能出现跳变；本面板抽取上一集成片
  * 尾帧作首帧、下一集成片首帧作尾帧，生成一段过渡片段，下载后插入两集之间。
  */
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { getToken } from "@/utils/auth";
 import { useDictStore } from "@/stores/dictStore";
@@ -52,6 +52,12 @@ const DEFAULT_LINK_PROMPT =
 
 const resolutionOptions = computed(() => dictStore.getOptions("video_resolution"));
 const ratioOptions = computed(() => dictStore.getOptions("video_ratio"));
+const durationOptions = computed(() =>
+  dictStore
+    .getOptions("video_model_duration")
+    .map((item) => ({ value: Number(item.value), label: item.label }))
+    .filter((item) => Number.isInteger(item.value) && item.value >= 30)
+);
 
 const loading = ref(false);
 const episodes = ref<StoryVideoVO[]>([]);
@@ -60,8 +66,20 @@ const links = ref<StoryVideoLinkVO[]>([]);
 const modelName = ref("");
 const resolution = ref("480P");
 const ratio = ref("adaptive");
-const duration = ref(5);
+const duration = ref<number | null>(null);
 const supportsLastFrame = ref(true);
+
+// 字典晚于面板加载时，补齐默认时长并收敛到字典档位
+watch(
+  durationOptions,
+  (options) => {
+    if (!options.length) return;
+    if (duration.value == null || !options.some((item) => item.value === duration.value)) {
+      duration.value = options[0].value;
+    }
+  },
+  { immediate: true }
+);
 
 type EpisodeFlow = { type: "episode"; episode: StoryVideoVO };
 type LinkFlow = {
@@ -141,7 +159,10 @@ async function loadConfig() {
     if (!options) return;
     if (options.resolution) resolution.value = options.resolution;
     if (options.ratio) ratio.value = options.ratio;
-    if (options.duration >= 2 && options.duration <= 30) {
+    if (
+      typeof options.duration === "number" &&
+      durationOptions.value.some((item) => item.value === options.duration)
+    ) {
       duration.value = options.duration;
     }
     modelName.value = options.model;
@@ -499,13 +520,14 @@ function handleDownload(video?: StoryVideoVO | null) {
           />
           <el-option v-if="!ratioOptions.length" label="自适应" value="adaptive" />
         </el-select>
-        <el-input-number
-          v-model="duration"
-          :min="2"
-          :max="30"
-          controls-position="right"
-          class="setting-duration"
-        />
+        <el-select v-model="duration" class="setting-select setting-duration" placeholder="片段时长">
+          <el-option
+            v-for="item in durationOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
       </div>
       <el-input
         v-model="promptDraft"

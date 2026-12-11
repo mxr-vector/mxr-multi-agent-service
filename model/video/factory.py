@@ -6,7 +6,8 @@ extra.video_protocol 显式覆盖（"dashscope" | "openai" | "auto"）：
 
 - dashscope：DashScope 原生异步任务协议，SDK 以 base_address 拼出
   `{base_address}/services/aigc/video-generation/video-synthesis`，任务查询走
-  `/tasks/{task_id}`。适用于 dashscope.aliyuncs.com 与 MaaS / Token Plan 端点；
+  `/tasks/{task_id}`。适用于 dashscope.aliyuncs.com、MaaS / Token Plan 端点
+  （含 HappyWan 系列的业务空间专属域名 `{WorkspaceId}.{region}.maas.aliyuncs.com`）；
   接口地址填 OpenAI 兼容基地址（`.../compatible-mode/v1`）时会自动归一为
   原生接口所在的 `/api/v1`。该协议 media 形态支持 first_frame 与 last_frame
   同时下发（集间衔接），但两者都不能与 reference_image 并存，业务层须拆开
@@ -24,8 +25,12 @@ extra.video_protocol 显式覆盖（"dashscope" | "openai" | "auto"）：
 模型名、端点与凭证由配置快照 CFG.video 决定（来源 sys_model_config 的
 video 角色行，写时刷新）。可调规格（resolution/ratio/duration）存于 video
 角色行的 extra（JSONB）：调用方覆盖 > extra 配置 > 代码缺省，前端「模型
-管理」改后免重启生效。wan3.0 文档未暴露 negative_prompt，默认不透传；
-如上游确认支持，可在 extra 配 `"supports_negative_prompt": true`。
+管理」改后免重启生效。wan3.0 / HappyWan 文档未暴露 negative_prompt，默认
+不透传；如上游确认支持，可在 extra 配 `"supports_negative_prompt": true`。
+HappyWan（Wan 4.0，happywan / happywan-prime）上游单次可直出最长 45 秒；
+站点只开放 30s 及以上档位（字典 video_model_duration），低于 30s 的
+duration 统一按 30s 归一。参考图模式会显式下发
+`reference_task_type="reference"`。
 
 业务代码通过 supports_mixed_media() / supports_last_frame() / submit_video() /
 get_video_task() / wait_video_task() / generate_video() 使用，无需关心协议
@@ -47,15 +52,17 @@ from utils.logger import logger
 # 可调规格缺省值（extra 未配置或键缺失时回落，与前端字典 is_default 项一致）
 DEFAULT_RESOLUTION = "480P"
 DEFAULT_RATIO = "adaptive"
-DEFAULT_DURATION = 5
+DEFAULT_DURATION = 45
+# 站点只支持 30s 及以上时长（低于下限按 30s 归一）
+MIN_DURATION = 30
 
 # 任务终态：进入其中之一即停止轮询
 TERMINAL_STATUSES = frozenset({"SUCCEEDED", "FAILED", "CANCELED", "UNKNOWN"})
 
-# 轮询间隔与默认总等待上限（秒）：视频合成通常 1~5 分钟，留 15 分钟余量；
-# 调用方可通过 wait_video_task/generate_video 的入参覆盖
+# 轮询间隔与默认总等待上限（秒）：视频合成通常 1~5 分钟，45 秒长片更久，
+# 留 30 分钟余量；调用方可通过 wait_video_task/generate_video 的入参覆盖
 DEFAULT_POLL_INTERVAL = 5
-DEFAULT_WAIT_TIMEOUT = 900
+DEFAULT_WAIT_TIMEOUT = 1800
 
 # SDK 会把 base_address 之后的内容拼成 services/aigc/video-generation/video-synthesis
 _SERVICES_MARKER = "/services/"
@@ -207,8 +214,22 @@ def _int_spec(extra: dict, key: str, override: int | None, default: int) -> int:
     return default
 
 
+def _duration_spec(extra: dict, override: int | None, default: int) -> int:
+    """解析时长：调用方覆盖 > extra > 缺省，并收敛到站点最低时长 30s。"""
+    return max(_int_spec(extra, "duration", override, default), MIN_DURATION)
+
+
+def _model_name() -> str:
+    return (CFG.video.model_name or "").lower()
+
+
+def _is_happywan() -> bool:
+    """HappyWan（Wan 4.0）系列：模型名含 happywan。"""
+    return "happywan" in _model_name()
+
+
 def _first_frame_mode(extra: dict, override: str | None) -> str:
-    """首帧入参形态：media(wan3.0/2.7) 或 img_url(2.1-2.6 及兼容端点)。
+    """首帧入参形态：media(wan3.0/2.7/HappyWan) 或 img_url(2.1-2.6 及兼容端点)。
 
     调用方 override > extra.first_frame_mode > 按模型名自动判定。
     MaaS 自定义别名无法从名字判断时，可在 video 角色 extra 显式配置
@@ -218,8 +239,9 @@ def _first_frame_mode(extra: dict, override: str | None) -> str:
     mode = str(mode).strip().lower()
     if mode in ("media", "img_url"):
         return mode
-    model = (CFG.video.model_name or "").lower()
-    return "media" if ("wan3" in model or "2.7" in model) else "img_url"
+    model = _model_name()
+    media_tags = ("wan3", "wan4", "happywan", "2.7")
+    return "media" if any(tag in model for tag in media_tags) else "img_url"
 
 
 def supports_mixed_media() -> bool:
@@ -236,9 +258,9 @@ def supports_mixed_media() -> bool:
 def supports_last_frame() -> bool:
     """当前协议/模型是否支持尾帧入参（first_frame + last_frame 组合）。
 
-    聚合网关按 content role 携带；DashScope 原生仅 media 形态（wan3.0/2.7）
-    支持，img_url 形态的旧模型不接受尾帧。业务层据此决定集间衔接片段的
-    提交形态，避免必然失败的任务。
+    聚合网关按 content role 携带；DashScope 原生仅 media 形态（wan3.0/2.7/
+    HappyWan）支持，img_url 形态的旧模型不接受尾帧。业务层据此决定集间
+    衔接片段的提交形态，避免必然失败的任务。
     """
     extra = CFG.video.extra or {}
     if _protocol(extra) == PROTOCOL_OPENAI:
@@ -354,12 +376,19 @@ def _submit_dashscope(
         "prompt_extend": prompt_extend,
         "seed": seed,
     }
-    # wan3.0 文档未暴露 negative_prompt，未显式声明支持时不透传，避免严格校验报错
+    # wan3.0 / HappyWan 文档未暴露 negative_prompt，未显式声明支持时不透传，
+    # 避免严格校验报错
     supports_negative = extra.get("supports_negative_prompt")
     if supports_negative is None:
-        supports_negative = "wan3" not in (CFG.video.model_name or "").lower()
+        model = _model_name()
+        supports_negative = not any(
+            tag in model for tag in ("wan3", "wan4", "happywan")
+        )
     if supports_negative:
         optional["negative_prompt"] = (negative_prompt or "").strip() or None
+    # HappyWan 全能参考模式需显式声明任务类型：参考图走 reference，首/尾帧走 auto
+    if _is_happywan():
+        optional["reference_task_type"] = "reference" if images else "auto"
 
     mode = _first_frame_mode(extra, first_frame_mode)
     if images and (frame_url or last_frame_url):
@@ -438,7 +467,7 @@ def submit_video(
     last_url = (last_frame_url or "").strip()
     resolution_value = _spec(extra, "resolution", resolution, DEFAULT_RESOLUTION)
     ratio_value = _spec(extra, "ratio", ratio, DEFAULT_RATIO)
-    duration_value = _int_spec(extra, "duration", duration, DEFAULT_DURATION)
+    duration_value = _duration_spec(extra, duration, DEFAULT_DURATION)
     logger.info(
         f"[VIDEO] 提交视频生成任务: model={CFG.video.model_name}, protocol={protocol}, "
         f"resolution={resolution_value}, ratio={ratio_value}, "

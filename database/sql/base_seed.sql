@@ -115,7 +115,11 @@ values  ('019fa7b2-986d-7df1-a85a-5b17bb62acc7', 'visibility_type', '私有', 'p
         ('01a0e1d2-0002-7000-8000-000000000213', 'video_ratio', '竖屏 9:16', '9:16', 2, false, 'active', '竖屏', '2026-11-03 06:00:00 +00:00', '2026-11-03 06:00:00 +00:00'),
         ('01a0e1d2-0002-7000-8000-000000000214', 'video_ratio', '方图 1:1', '1:1', 3, false, 'active', '方形画幅', '2026-11-03 06:00:00 +00:00', '2026-11-03 06:00:00 +00:00'),
         ('01a0e1d2-0002-7000-8000-000000000215', 'video_ratio', '横版 4:3', '4:3', 4, false, 'active', '横版', '2026-11-03 06:00:00 +00:00', '2026-11-03 06:00:00 +00:00'),
-        ('01a0e1d2-0002-7000-8000-000000000216', 'video_ratio', '竖版 3:4', '3:4', 5, false, 'active', '竖版', '2026-11-03 06:00:00 +00:00', '2026-11-03 06:00:00 +00:00');
+        ('01a0e1d2-0002-7000-8000-000000000216', 'video_ratio', '竖版 3:4', '3:4', 5, false, 'active', '竖版', '2026-11-03 06:00:00 +00:00', '2026-11-03 06:00:00 +00:00'),
+        -- 视频时长档位 video_model_duration: 值单位为秒, 剧本单集与站内章节片段共用;
+        -- 首项即缺省时长, 增删档位只改字典即可(HappyWan 单次直出上限 45s)
+        ('01a0e1d2-0002-7000-8000-000000000221', 'video_model_duration', '45秒', '45', 0, true, 'active', 'HappyWan 单次直出上限, 一次成片(推荐)', '2026-12-11 06:00:00 +00:00', '2026-12-11 06:00:00 +00:00'),
+        ('01a0e1d2-0002-7000-8000-000000000222', 'video_model_duration', '30秒', '30', 1, false, 'active', '节奏更短, 生成更快、成本更低', '2026-12-11 06:00:00 +00:00', '2026-12-11 06:00:00 +00:00');
 --
 -- TOC entry 5155 (class 0 OID 24864)
 -- Dependencies: 222
@@ -137,6 +141,7 @@ values  ('019fa7b2-6490-7587-982f-6b4d9d4f5c21', '可见性', 'visibility_type',
         ('01a0d1e2-0001-7000-8000-000000000502', '角色分类', 'story_role_type', 'active', '剧本角色定位分类(主角/配角/反派等)', '2026-09-18 06:00:00 +00:00', '2026-09-18 06:00:00 +00:00'),
         ('01a0e1d2-0001-7000-8000-000000000301', '视频分辨率', 'video_resolution', 'active', '视频模型合成分辨率档位(extra.resolution)', '2026-11-03 06:00:00 +00:00', '2026-11-03 06:00:00 +00:00'),
         ('01a0e1d2-0001-7000-8000-000000000302', '视频画幅', 'video_ratio', 'active', '视频模型合成画幅比例档位(extra.ratio)', '2026-11-03 06:00:00 +00:00', '2026-11-03 06:00:00 +00:00'),
+        ('01a0e1d2-0001-7000-8000-000000000303', '视频时长', 'video_model_duration', 'active', '视频模型单次生成时长档位(秒), 剧本单集与章节片段共用', '2026-12-11 06:00:00 +00:00', '2026-12-11 06:00:00 +00:00'),
         ('01a0f1e2-0001-7000-8000-000000000601', '模型最大输出', 'model_max_output', 'active', '对话/改写压缩模型单次请求最大输出档位(extra.max_output)', '2026-11-26 06:00:00 +00:00', '2026-11-26 06:00:00 +00:00');
 
 --
@@ -184,8 +189,12 @@ values  ('019fb5e7-d9ce-7c24-8853-c06e3c973c8e', 'rewrite', '改写压缩模型'
         --             总等待上限由工厂 DEFAULT_WAIT_TIMEOUT 控制;
         --             协议按 api_url 自动判定: DashScope/MaaS 主机走原生 video-synthesis, 其余
         --             (聚合网关, 如 https://tokenrhythm.studio/v1) 走 POST /videos/generations;
-        --             也可在 extra 配 "video_protocol": "dashscope" | "openai" 显式覆盖
-        ('01a0e1d2-0003-7000-8000-000000000401', 'video', '视频模型', 'wan3.0-video', 'https://dashscope.aliyuncs.com/api/v1', '95279527', null, 600, null, '{"resolution": "480P", "ratio": "adaptive", "duration": 5}'::jsonb, true, '视频合成规格存 extra(resolution/ratio/duration), 协议按端点自动判定(可用 extra.video_protocol 覆盖), 前端「模型管理」可配、免重启生效', '2026-11-03 06:00:00 +00:00', '2026-11-03 06:00:00 +00:00', 200000);
+        --             也可在 extra 配 "video_protocol": "dashscope" | "openai" 显式覆盖;
+        --             HappyWan(Wan 4.0, happywan / happywan-prime)单次直出最长 45s:
+        --               model_name 配 happywan / happywan-prime, api_url 用业务空间专属域名
+        --               https://{WorkspaceId}.{region}.maas.aliyuncs.com/api/v1;
+        --               站点只开放 30s 及以上档位, 常用档位在字典 video_model_duration 维护
+        ('01a0e1d2-0003-7000-8000-000000000401', 'video', '视频模型', 'wan3.0-video', 'https://dashscope.aliyuncs.com/api/v1', '95279527', null, 600, null, '{"resolution": "480P", "ratio": "adaptive", "duration": 45}'::jsonb, true, '视频合成规格存 extra(resolution/ratio/duration), 时长下限 30s, 协议按端点自动判定(可用 extra.video_protocol 覆盖), 前端「模型管理」可配、免重启生效', '2026-11-03 06:00:00 +00:00', '2026-12-11 06:00:00 +00:00', 200000);
 
 --
 -- TOC entry 5160 (class 0 OID 24962)

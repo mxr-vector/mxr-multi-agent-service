@@ -250,6 +250,14 @@ function handleDrop(event: DragEvent) {
 const dictStore = useDictStore();
 dictStore.ensureLoaded();
 
+/** 单集时长档位（系统字典 video_model_duration，值为秒） */
+const durationOptions = computed(() =>
+  dictStore
+    .getOptions("video_model_duration")
+    .map((item) => ({ value: Number(item.value), label: item.label }))
+    .filter((item) => Number.isInteger(item.value) && item.value >= 30)
+);
+
 /** 风格专属推荐基调映射表（结合各技能包权威定义，用于下拉高频置顶） */
 const STYLE_TONES_MAP: Record<string, string[]> = {
   scenery: ["空灵", "仙气", "禅意", "治愈", "苍凉", "庄严", "史诗", "幽静"],
@@ -446,8 +454,12 @@ function handleSubmit() {
             class="modern-select duration-select"
             style="width: 105px"
           >
-            <el-option :value="30" label="30s / 集 (推荐)" />
-            <el-option :value="15" label="15s / 集 (短片段)" />
+            <el-option
+              v-for="item in durationOptions"
+              :key="item.value"
+              :value="item.value"
+              :label="item.label"
+            />
           </el-select>
 
           <el-select
