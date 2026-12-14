@@ -37,15 +37,17 @@ def normalize_saved_duration(value, options: list[int]) -> int | None:
     return options[0]
 
 
-async def require_video_duration(value: int | None = None) -> int:
-    """校验并归一单集/片段时长：未传取字典首项，低于 30s 或未命中档位则拒绝。"""
+async def require_video_duration(
+    value: int | None = None, default: int | None = None
+) -> int:
+    """校验并归一单集/片段时长：未传取调用方默认（须命中档位）或字典首项。"""
     options = await video_duration_options()
     if not options:
         bad_except(
             f"系统字典 {VIDEO_DURATION_DICT_KEY} 未配置 {MIN_VIDEO_DURATION}s 及以上的可用时长"
         )
     if value is None:
-        return options[0]
+        return default if default in options else options[0]
     if value not in options:
         allowed = "/".join(str(item) for item in options)
         bad_except(

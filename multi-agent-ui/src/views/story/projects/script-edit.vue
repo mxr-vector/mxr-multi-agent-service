@@ -15,12 +15,15 @@ import {
   List,
 } from "@element-plus/icons-vue";
 import { projectApi, scriptApi, type StoryProjectDetailVO, type StoryScriptVO } from "@/api/story";
+import { useDictStore } from "@/stores/dictStore";
 import { formatDateTime } from "@/utils/format";
 import { VMdEditor, NormalToolbar, MD_PREVIEW_DEFAULTS } from "@/utils/md-editor-v3";
 import type { ToolbarNames, Footers, ExposeParam } from "md-editor-v3";
 
 const route = useRoute();
 const router = useRouter();
+const dictStore = useDictStore();
+dictStore.ensureLoaded();
 
 const projectId = computed(() => String(route.params.id ?? ""));
 const targetScriptId = computed(() => (route.query.scriptId as string) || null);
@@ -45,33 +48,57 @@ const form = reactive({
 const editorFontSize = ref(15);
 const editorRef = ref<ExposeParam | null>(null);
 
-// 剧本分集规范模板
-const SCRIPT_TEMPLATE = `### 第1集（预估生成时长：45秒）
+// 剧本分集规范模板：时长优先取项目制作参数，其次字典首项
+const templateDuration = computed(() => {
+  const stored = (project.value?.production_params ?? {}).episode_duration;
+  if (typeof stored === "number" && stored >= 30) return stored;
+  const first = dictStore
+    .getOptions("video_model_duration")
+    .map((item) => Number(item.value))
+    .find((value) => Number.isInteger(value) && value >= 30);
+  return first ?? 45;
+});
+
+const scriptTemplate = computed(
+  () => `### 第1集（预估生成时长：${templateDuration.value}秒）
 
 **[场景]** 晨光初醒的旧书店，阳光透过斑驳玻璃照在落灰书架上。
 **[角色]** 林晚，神色迷茫地翻开桌上的泛黄日记本。
 **[旁白]** 那是故事开始的第一天。
 **[台词]**
 - **林晚**：（低语）这段记忆……为什么我不记得发生过？
-`;
+`
+);
+
+const editorPlaceholder = computed(
+  () => `在此输入或编辑剧本文本（支持 Markdown 排版，可实时双栏预览）...
+
+示例规范：
+### 第1集（预估生成时长：${templateDuration.value}秒）
+**[场景]** 晨光初醒的旧书店，阳光透过斑驳玻璃照在落灰书架上。
+**[角色]** 林晚，神色迷茫地翻开桌上的泛黄日记本。
+**[旁白]** 那是故事开始的第一天。
+**[台词]**
+- **林晚**：（低语）这段记忆……为什么我不记得发生过？`
+);
 
 // 插入规范模板到编辑器
 function handleInsertTemplate() {
   if (!form.content.trim()) {
-    form.content = SCRIPT_TEMPLATE;
+    form.content = scriptTemplate.value;
   } else {
     const editorInstance = editorRef.value;
     if (editorInstance) {
       editorInstance.insert((_selectedText: string) => {
         return {
-          targetValue: "\n\n" + SCRIPT_TEMPLATE,
+          targetValue: "\n\n" + scriptTemplate.value,
           select: false,
           deviationStart: 0,
           deviationEnd: 0,
         };
       });
     } else {
-      form.content += "\n\n" + SCRIPT_TEMPLATE;
+      form.content += "\n\n" + scriptTemplate.value;
     }
   }
   ElMessage.success("已插入剧本规范模板");
@@ -451,9 +478,9 @@ function scrollToEpisode(lineIndex: number) {
             <el-icon class="spec-icon"><InfoFilled /></el-icon>
             <span class="spec-title">剧本创作规范</span>
           </div>
-          <p class="spec-desc">每集需注明预估生成秒数（与创作参数中选择的单集时长一致，如 45s），例如：</p>
+          <p class="spec-desc">每集需注明预估生成秒数（与创作参数中选择的单集时长一致，如 {{ templateDuration }}s），例如：</p>
           <div class="spec-example">
-            ### 第1集（预估生成时长：45秒）
+            ### 第1集（预估生成时长：{{ templateDuration }}秒）
             <br />
             **[场景]** 繁华雨夜街道
             <br />
@@ -535,15 +562,7 @@ function scrollToEpisode(lineIndex: number) {
             :footers="footers"
             :show-code-row-number="true"
             :scroll-auto="true"
-            placeholder="在此输入或编辑剧本文本（支持 Markdown 排版，可实时双栏预览）...
-
-示例规范：
-### 第1集（预估生成时长：45秒）
-**[场景]** 晨光初醒的旧书店，阳光透过斑驳玻璃照在落灰书架上。
-**[角色]** 林晚，神色迷茫地翻开桌上的泛黄日记本。
-**[旁白]** 那是故事开始的第一天。
-**[台词]**
-- **林晚**：（低语）这段记忆……为什么我不记得发生过？"
+            :placeholder="editorPlaceholder"
             :style="{ '--script-editor-font-size': `${editorFontSize}px` }"
             @on-save="handleSave"
           >

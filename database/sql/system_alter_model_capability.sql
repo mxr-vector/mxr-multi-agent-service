@@ -8,6 +8,8 @@
 --     max_output(string)  单次请求最大输出 token（字典 model_max_output 档位；
 --                         未配置时取该字典第一项，sort_order 升序）
 --   全局标量 CHAT_MAX_OUTPUT_TOKENS 删除，改由各模型 extra.max_output 决定。
+--   视频时长档位落字典 video_model_duration（秒，站点最低 30s；45/30 两档），
+--   剧本单集与章节片段共用，首项为缺省。
 --
 -- 幂等: 可重复执行; 仅清理该角色/参数键, 不触碰其它模型配置与业务数据。
 -- ============================================================
@@ -70,3 +72,24 @@ set extra = '{"vision": false}'::jsonb
             || case when jsonb_typeof(extra) = 'object' then extra else '{}'::jsonb end,
     updated_at = now()
 where role in ('chat', 'rewrite');
+
+-- 5. 视频时长档位字典（存量库补齐；站点只支持 30s 及以上档位）
+insert into sys.sys_dict_type (id, name, type, status, remark, created_at, updated_at)
+values (
+    '01a0e1d2-0001-7000-8000-000000000303',
+    '视频时长', 'video_model_duration', 'active',
+    '视频模型单次生成时长档位(秒), 剧本单集与章节片段共用',
+    now(), now()
+)
+on conflict (type) do nothing;
+
+-- 仅在字典尚无任何档位时补 45/30 秒；已自行维护 video_model_duration 的库不重复插入
+insert into sys.sys_dict_data (id, dict_type, label, value, sort_order, is_default, status, remark, created_at, updated_at)
+select * from (values
+    ('01a0e1d2-0002-7000-8000-000000000221'::uuid, 'video_model_duration', '45秒', '45', 0, true,  'active', 'HappyWan 单次直出上限, 一次成片(推荐)', now(), now()),
+    ('01a0e1d2-0002-7000-8000-000000000222'::uuid, 'video_model_duration', '30秒', '30', 1, false, 'active', '节奏更短, 生成更快、成本更低', now(), now())
+) as v(id, dict_type, label, value, sort_order, is_default, status, remark, created_at, updated_at)
+where not exists (
+    select 1 from sys.sys_dict_data where dict_type = 'video_model_duration'
+)
+on conflict (id) do nothing;

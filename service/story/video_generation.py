@@ -299,6 +299,28 @@ def _option_int(extra: dict, key: str, default: int) -> int:
     return parsed if parsed > 0 else default
 
 
+def _default_duration(extra: dict, options: list[int]) -> int:
+    """模型 extra.duration 命中字典档位时作为默认，否则回落字典首项。"""
+    if not options:
+        return DEFAULT_DURATION
+    value = extra.get("duration")
+    if not isinstance(value, bool):
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            value = None
+        if value in options:
+            return value
+    return options[0]
+
+
+def _video_extra() -> dict:
+    try:
+        return CFG.video.extra or {}
+    except AttributeError:
+        return {}
+
+
 def _video_model_name() -> str:
     """读取 video 角色模型名；未配置时给出可操作的业务错误。"""
     try:
@@ -323,21 +345,17 @@ class VideoGenerationService:
 
     async def generation_options(self) -> dict:
         """生成面板需要的公共配置（不含凭证/端点等敏感信息）。"""
+        extra = _video_extra()
         try:
-            extra = CFG.video.extra or {}
             model_name = CFG.video.model_name
         except AttributeError:
-            extra, model_name = {}, ""
+            model_name = ""
         durations = await video_duration_options()
         return {
             "model": model_name,
             "resolution": _option_str(extra, "resolution", DEFAULT_RESOLUTION),
             "ratio": _option_str(extra, "ratio", DEFAULT_RATIO),
-            "duration": (
-                durations[0]
-                if durations
-                else _option_int(extra, "duration", DEFAULT_DURATION)
-            ),
+            "duration": _default_duration(extra, durations),
             "max_concurrent": MAX_CONCURRENT_VIDEO_TASKS,
             "supports_last_frame": supports_last_frame(),
         }
@@ -456,7 +474,10 @@ class VideoGenerationService:
         if not ctx.user_id:
             bad_except("视频生成仅支持用户通道调用")
 
-        duration = await require_video_duration(duration)
+        extra = _video_extra()
+        duration = await require_video_duration(
+            duration, default=_option_int(extra, "duration", 0) or None
+        )
         base_prompt = _truncate(prompt or "", VIDEO_PROMPT_MAX_CHARS)
         if not base_prompt:
             bad_except("视频提示词不能为空")
@@ -920,7 +941,10 @@ class VideoGenerationService:
             bad_except("视频操作仅支持用户通道调用")
         if from_video_id == to_video_id:
             bad_except("请选择相邻两集的片段")
-        duration = await require_video_duration(duration)
+        extra = _video_extra()
+        duration = await require_video_duration(
+            duration, default=_option_int(extra, "duration", 0) or None
+        )
         model_name = _video_model_name()
         final_prompt = _truncate(
             (prompt or "").strip() or LINK_PROMPT_DEFAULT,

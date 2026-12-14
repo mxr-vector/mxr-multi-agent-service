@@ -14,6 +14,7 @@ Story 系统是面向短剧、漫剧（动态漫/动画漫剧）、商业广告�
    - **图像生成模型（Image）**：如 `gpt-image2.5`、`gpt-image-2.0` OpenAI 兼容接口，需支持高分辨率出图与参考图输入（图生图/多模态控制），用于角色/景物立绘与关键帧生成；
    - **视觉能力（可选，复用对话模型）**：在「模型管理 → 对话模型」开启「视觉」开关后，对话模型可解析用户上传的剧情参考图、分镜手稿或人设原案；未开启时图片被忽略并给出提示（不再单独配置多模态角色）；
    - **视频生成模型（Video）**：站内按章节出片依赖该角色配置——DashScope/MaaS 主机走原生视频合成协议（支持 HappyWan / Wan 4.0 的 `happywan`、`happywan-prime`，单次直出最长 45s），聚合网关（如 `https://tokenrhythm.studio/v1`）走 `POST {base}/videos/generations` JSON 协议；`extra.resolution` / `extra.ratio` 提供生成面板默认档位，选项由字典 `video_resolution` / `video_ratio` 驱动；单集与章节片段的时长档位由字典 `video_model_duration`（秒，站点最低 30s）驱动，首项为缺省值。
+   - **存量库升级**：执行 `database/sql/system_alter_model_capability.sql`（幂等，含模型能力键与 `video_model_duration` 时长字典迁移）。
 3. **FFmpeg（可选但建议安装）**
    - 用于视频成品首帧封面抽取与「关联集」衔接片段的首尾帧抽取；缺失时封面降级为手动上传，衔接片段降级为仅首帧提交，不阻断主流程。
 4. **系统菜单配置**：
