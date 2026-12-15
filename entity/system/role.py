@@ -28,7 +28,7 @@ class Role(Base):
         server_default=text("uuidv7()"),
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
-    role_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    role_key: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
     data_scope: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=text("'all'")
     )

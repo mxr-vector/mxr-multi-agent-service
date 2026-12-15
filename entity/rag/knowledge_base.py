@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Integer, String, Text, func, text
+from sqlalchemy import Index, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -88,3 +88,11 @@ class KnowledgeBase(Base):
             "created_at": format_datetime(self.created_at),
             "updated_at": format_datetime(self.updated_at),
         }
+
+
+Index("idx_rag_kb_dept", KnowledgeBase.dept_id)
+Index(
+    "idx_rag_kb_status",
+    KnowledgeBase.status,
+    postgresql_where=KnowledgeBase.status != "deleted",
+)

@@ -33,7 +33,7 @@ class ModelConfig(Base):
         primary_key=True,
         server_default=text("uuidv7()"),
     )
-    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), nullable=False, unique=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     model_name: Mapped[str] = mapped_column(String(200), nullable=False)
     api_url: Mapped[str] = mapped_column(Text, nullable=False)

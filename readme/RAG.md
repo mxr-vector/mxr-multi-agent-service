@@ -21,7 +21,7 @@ docker.io/qdrant/qdrant
    - 池化模型（embedding + rerank）：如 `Qwen3-Embedding-4B`（`--runner pooling`，默认端口 9527）
    - 生成模型（chat + rewrite）：如 `Qwen3.5-2B`（需 `--enable-auto-tool-choice --tool-call-parser hermes`，默认端口 9528）
    - 显存至少 16G（CUDA/ROCm 均可）
-4. 初始化数据库：依次执行 `database/sql/` 下三个脚本（见 5.1）
+4. 按 [数据库初始化步骤](#51-初始化数据库) 从实体建表并导入种子数据。
 5. 配置分两处：postgres/qdrant/embedding 等部署级配置在 `env/.env.development`；
    chat/rewrite/rerank/image/video 模型与 RAG 运行参数在数据库，启动后于前端「模型管理 / 参数管理」页维护（免重启热更新）
 
@@ -52,7 +52,7 @@ PostgreSQL 作为关系型知识库持久化维护，也便于经过向量块命
 | PostgreSQL（`rag` schema） | 业务事实源 | 知识库/文件夹/文档/父子块/问答会话与消息全部持久化于此；向量命中后回查完整上下文、章节与页码 |
 | Qdrant | 向量检索 | 每知识库一个集合（命名 `kb_{id.hex}_v1`，后端派生，前端无感知），混合集合含 dense + sparse 双命名向量；PG 不存向量 |
 
-表结构见 [database/sql/rag_schema.sql](../database/sql/rag_schema.sql)（含典型写入/浏览/检索流程示例）。
+表结构和索引定义见 [RAG 实体](../entity/rag/)。
 
 ### 3.2 父子块模型（Parent-Child / Small-to-Big）
 
@@ -150,18 +150,21 @@ PostgreSQL 作为关系型知识库持久化维护，也便于经过向量块命
 
 ### 5.1 初始化数据库
 
-创建数据库后依次执行 `database/sql/` 下脚本（先建表、后灌种子）：
+1. 创建 PostgreSQL 18+ 数据库，在 `env/.env.{APP_ENV}` 中配置连接信息和 `AUTO_CREATE_TABLES=true`，然后运行 `uv run python infer.py`。FastAPI 启动时通过 SQLAlchemy 实体创建 `sys`、`rag`、`draw`、`story` 下缺失的表和 Story 视图。空库在表结构创建完成后会因缺少系统配置而退出启动。
+2. 对新建数据库导入基础种子。连接参数应与环境文件一致，以下以本地默认数据库为例。
 
-```bash
-psql -U postgres -d multi_agent_db -f database/sql/system_schema.sql   # sys 系统管理表（用户/角色/菜单/字典/模型配置等）
-psql -U postgres -d multi_agent_db -f database/sql/rag_schema.sql      # rag 业务表（知识库/文件夹/文档/父子块/会话/消息）
-psql -U postgres -d multi_agent_db -f database/sql/base_seed.sql       # 种子：字典/菜单/角色/示例模型配置
-```
+   ```bash
+   psql -X -v ON_ERROR_STOP=1 --single-transaction -U postgres -d multi_agent_db -f database/sql/base_seed.sql
+   ```
+
+3. 将 `AUTO_CREATE_TABLES` 改回 `false` 后重新启动服务。
+
+`AUTO_CREATE_TABLES` 默认关闭。新建表的索引和约束由实体一并生成，已有表的结构升级需单独迁移。
 
 说明：
 
 - LangGraph checkpoint 表（`checkpoints`/`checkpoint_blobs`/`checkpoint_writes` 等）由
-  `langgraph-checkpoint-postgres` 的 setup() 自动创建与演进，无需手工建
+  `langgraph-checkpoint-postgres` 的 setup() 独立创建与演进，不受 `AUTO_CREATE_TABLES` 控制
 - `base_seed.sql` 含示例模型配置与密钥（本地示例值）；生产环境建议部署者线下自行生成
   种子执行并留存作容灾快照
 

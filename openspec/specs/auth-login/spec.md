@@ -59,11 +59,11 @@ JWT MUST 以独立的 `JWT_SECRET_KEY` 环境变量（经 `ENV` 配置属性暴�
 - **THEN** 返回该用户的 id、username、nickname、dept_id 等信息，不含 password
 
 ### Requirement: 默认管理员种子用户
-`database/system_schema.sql` SHALL 内置可重复执行的管理员种子：username=`admin`、密码 `123456` 的预生成 bcrypt 哈希字面量，使用 `INSERT ... ON CONFLICT (username) DO NOTHING` 保证幂等。
+`database/sql/base_seed.sql` SHALL 为新库提供管理员种子：username=`admin`、密码 `123456` 的预生成 bcrypt 哈希。`sys_user.username` 的唯一约束由 SQLAlchemy 实体声明。
 
-#### Scenario: 种子幂等
-- **WHEN** system_schema.sql 被重复执行
-- **THEN** sys_user 中 admin 仅存在一条，且可用 admin/123456 登录成功
+#### Scenario: 初始化默认管理员
+- **WHEN** 新数据库完成建表并导入基础种子
+- **THEN** sys_user 中 admin 存在一条，且可用 admin/123456 登录成功
 
 ### Requirement: 前端登录页与路由守卫
 前端 SHALL 提供 `/login` 登录页：表单默认填充 admin/123456，MUST NOT 提供注册与验证码；登录成功后 token 存 localStorage 并回跳原目标路由。全局路由守卫 MUST 在无 token 时将非 `/login` 导航重定向到 `/login?redirect=<原路径>`；axios 收到真实 HTTP 401 时 MUST 清除本地 token 并跳转登录页（替代仅弹 toast 的现状）。

@@ -9,7 +9,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Integer, String, Text, func, text
+from sqlalchemy import Index, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -69,6 +69,9 @@ class DrawSession(Base):
         }
 
 
+Index("idx_draw_sessions_user", DrawSession.user_id)
+
+
 class DrawMessage(Base):
     """
     绘图消息 ORM 模型（映射 draw.draw_messages）。
@@ -80,7 +83,10 @@ class DrawMessage(Base):
     """
 
     __tablename__ = "draw_messages"
-    __table_args__ = {"schema": "draw"}
+    __table_args__ = (
+        UniqueConstraint("session_id", "sequence"),
+        {"schema": "draw"},
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -117,6 +123,9 @@ class DrawMessage(Base):
             "error": self.error,
             "created_at": format_datetime(self.created_at),
         }
+
+
+Index("idx_draw_messages_session", DrawMessage.session_id)
 
 
 class DrawDiagramVersion(Base):
@@ -174,3 +183,8 @@ class DrawDiagramVersion(Base):
         if with_xml:
             data["drawio_xml"] = self.drawio_xml
         return data
+
+
+Index("idx_draw_versions_session", DrawDiagramVersion.session_id)
+Index("idx_draw_versions_message", DrawDiagramVersion.message_id)
+Index("idx_draw_versions_parent", DrawDiagramVersion.parent_id)

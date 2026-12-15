@@ -13,7 +13,7 @@ This file provides guidance to Qoder (qoder.com) when working with code in this 
 
 It does **not** load models directly — inference is decoupled behind HTTP to a local vLLM server (or any OpenAI-compatible API) serving chat, embedding, multimodal, image- and video-generation models. There is no offline mode. The companion frontend lives in `multi-agent-ui/` (Vue 3 + Element Plus + pnpm).
 
-Code comments, docs, and commit messages are in Chinese (conventional-commit prefixes with Chinese subjects) — follow that convention. DB schemas are in `database/sql/` (PostgreSQL ≥ 18, uses built-in `uuidv7()`); apply the schema scripts there (`system_schema.sql` / `base_seed.sql`, `rag_schema.sql`, `draw_schema.sql`, `story_schema.sql`, plus `*_alter_*.sql` migrations).
+Code comments, docs, and commit messages are in Chinese (conventional-commit prefixes with Chinese subjects) — follow that convention. Database seed data is in `database/sql/base_seed.sql`. Business schemas and tables are declared by `entity/` metadata (PostgreSQL ≥ 18, uses built-in `uuidv7()`); `AUTO_CREATE_TABLES=true` opts into startup creation of missing business schemas/tables/indexes and Story views. It defaults to false and does not migrate existing tables. LangGraph checkpoint DDL remains independently managed by `AsyncPostgresSaver.setup()`.
 
 ## Commands
 
@@ -52,7 +52,7 @@ This repo is indexed by CodeGraph (`.codegraph/` exists at the repo root). Befor
 
 ## Architecture
 
-**Entry point** is `infer.py::create_app()`. The `lifespan` startup sequence is load-bearing: `CFG.load()` (fail-fast) → then `asyncio.gather` of independent startup work (concurrent to shorten cold start):
+**Entry point** is `infer.py::create_app()`. The `lifespan` startup sequence is optional business schema creation (`AUTO_CREATE_TABLES`) → `CFG.load()` (fail-fast) → `asyncio.gather` of independent startup work (concurrent to shorten cold start):
 - **required (fail-fast)** — `DocumentService().reset_stale_reindexing()` and `open_checkpointer()`; failure aborts startup.
 - **guarded (warn only)** — stale-generating resets for chat / draw / story (`reset_stale_generating*` rewrites orphaned `generating` rows after a crash) and `sync_sse_event_dict()`.
 

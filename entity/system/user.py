@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import String, Text, func, text
+from sqlalchemy import Index, String, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -30,7 +30,7 @@ class User(Base):
         primary_key=True,
         server_default=text("uuidv7()"),
     )
-    username: Mapped[str] = mapped_column(String(64), nullable=False)
+    username: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     password: Mapped[str] = mapped_column(String(100), nullable=False)
     nickname: Mapped[str | None] = mapped_column(String(100), nullable=True)
     dept_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
@@ -64,3 +64,6 @@ class User(Base):
             "created_at": format_datetime(self.created_at),
             "updated_at": format_datetime(self.updated_at),
         }
+
+
+Index("idx_sys_user_dept", User.dept_id)

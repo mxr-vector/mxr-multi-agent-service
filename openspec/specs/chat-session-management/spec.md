@@ -4,8 +4,9 @@
 TBD - created by archiving change add-ai-chat-qa. Update Purpose after archive.
 ## Requirements
 ### Requirement: 会话与消息业务表
-系统 SHALL 在 `database/rag_parent_child_schema.sql` 新增
-`rag.chat_sessions` 与 `rag.chat_messages` 两张表，并遵循现有约定：
+系统 SHALL 在 `entity/rag/chat.py` 中声明
+`rag.chat_sessions` 与 `rag.chat_messages` 两张表，并由启动时的
+`Base.metadata.create_all()` 创建，遵循现有约定：
 uuidv7 主键、无外键（关联由业务层保证）、无触发器（updated_at 业务层
 显式赋值）、无 CHECK（取值业务层校验）。`chat_sessions.id` SHALL 由
 应用端（uuid_utils.compat.uuid7）生成，并同时作为 LangGraph checkpointer

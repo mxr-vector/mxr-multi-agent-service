@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Integer, String, Text, func, text
+from sqlalchemy import Index, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -65,6 +65,10 @@ class ChatSession(Base):
         }
 
 
+Index("idx_chat_sessions_user", ChatSession.user_id, ChatSession.status)
+Index("idx_chat_sessions_last_at", ChatSession.last_message_at)
+
+
 class ChatMessage(Base):
     """
     AI 问答消息 ORM 模型（映射 rag.chat_messages）。
@@ -79,7 +83,10 @@ class ChatMessage(Base):
     """
 
     __tablename__ = "chat_messages"
-    __table_args__ = {"schema": "rag"}
+    __table_args__ = (
+        UniqueConstraint("session_id", "sequence"),
+        {"schema": "rag"},
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -124,3 +131,11 @@ class ChatMessage(Base):
             "error": self.error,
             "created_at": format_datetime(self.created_at),
         }
+
+
+Index("idx_chat_messages_session", ChatMessage.session_id, ChatMessage.sequence)
+Index(
+    "idx_chat_messages_status",
+    ChatMessage.status,
+    postgresql_where=ChatMessage.status == "generating",
+)

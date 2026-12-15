@@ -1,5 +1,6 @@
 import uuid
 
+from sqlalchemy import Index
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,3 +29,6 @@ class UserRole(Base):
             "user_id": format_id(self.user_id),
             "role_id": format_id(self.role_id),
         }
+
+
+Index("idx_sys_user_role_role", UserRole.role_id)

@@ -28,7 +28,7 @@ class Config(Base):
         server_default=text("uuidv7()"),
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
-    key: Mapped[str] = mapped_column(String(100), nullable=False)
+    key: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
     value: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_builtin: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("FALSE")

@@ -14,8 +14,8 @@ podman run -d \
 ```
 
 1. drawio 实例地址由后端运行参数 `DRAWIO_EMBED_URL` 提供（`sys.sys_config` 白名单参数，种子见 `database/sql/base_seed.sql`，可在前端模型配置页「运行参数」中修改；如 `http://localhost:8080`，同时作为 postMessage origin 校验基准）
-2. 执行绘图模块建表：`database/draw_schema.sql`（draw schema 下会话/消息/图表版本三表）
-3. 系统菜单已内置 AI 绘图菜单（`database/system_schema.sql` 种子，component 键 `draw`）；需为对应角色授权可见
+2. 新数据库按 [RAG 初始化说明](RAG.md#51-初始化数据库) 设置 `AUTO_CREATE_TABLES=true` 启动一次，由 `entity/` 元数据创建绘图及系统表；已有数据库需单独规划结构迁移
+3. 系统菜单已内置 AI 绘图菜单（`database/sql/base_seed.sql` 种子，component 键 `draw`）；需为对应角色授权可见
 
 ## 2. 设计要点
 

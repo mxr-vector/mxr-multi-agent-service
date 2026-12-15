@@ -8,13 +8,13 @@ Story 系统是面向短剧、漫剧（动态漫/动画漫剧）、商业广告�
 
 1. **PostgreSQL 18.0+**
    - Story 模块表结构使用内置 `uuidv7()` 作为主键默认值，要求 PostgreSQL ≥ 18。
-   - 执行建表脚本：`database/sql/story_schema.sql`（包含 `story` schema 下项目、角色/景物、立绘、剧本、关键帧、导出包、生成任务与视频成品等全套数据表）；存量库另执行 `database/sql/story_alter_video_generation.sql`（视频生成来源/提示词/参数/失败信息等增量列，幂等）。
+   - 新库按 [数据库初始化步骤](RAG.md#51-初始化数据库) 启用 `AUTO_CREATE_TABLES`，由 SQLAlchemy 实体创建 `story` 表与视图。已有数据库的结构变更需单独迁移。
 2. **AI 模型配置**（前端「模型管理 / 参数管理」页维护，免重启热更新）：
    - **文本生成模型（Chat / Rewrite）**：如 `Qwen4-flash`、`Qwen3.8-flash`、`DeepSeek4.1-flash`、`gpt-6.1-terra` 等，需支持 Tool Calling / Function Call，用于驱动技能文档阅读与双轨结构化剧本输出；
    - **图像生成模型（Image）**：如 `gpt-image2.5`、`gpt-image-2.0` OpenAI 兼容接口，需支持高分辨率出图与参考图输入（图生图/多模态控制），用于角色/景物立绘与关键帧生成；
    - **视觉能力（可选，复用对话模型）**：在「模型管理 → 对话模型」开启「视觉」开关后，对话模型可解析用户上传的剧情参考图、分镜手稿或人设原案；未开启时图片被忽略并给出提示（不再单独配置多模态角色）；
    - **视频生成模型（Video）**：站内按章节出片依赖该角色配置——DashScope/MaaS 主机走原生视频合成协议（支持 HappyWan / Wan 4.0 的 `happywan`、`happywan-prime`，单次直出最长 45s），聚合网关（如 `https://tokenrhythm.studio/v1`）走 `POST {base}/videos/generations` JSON 协议；`extra.resolution` / `extra.ratio` 提供生成面板默认档位，选项由字典 `video_resolution` / `video_ratio` 驱动；单集与章节片段的时长档位由字典 `video_model_duration`（秒，站点最低 30s）驱动，首项为缺省值。
-   - **存量库升级**：执行 `database/sql/system_alter_model_capability.sql`（幂等，含模型能力键与 `video_model_duration` 时长字典迁移）。
+   - **存量库配置**：按需在模型管理中配置对话和改写模型的能力，在字典管理中维护 `model_max_output` 和 `video_model_duration`。默认档位见 `database/sql/base_seed.sql`。
 3. **FFmpeg（可选但建议安装）**
    - 用于视频成品首帧封面抽取与「关联集」衔接片段的首尾帧抽取；缺失时封面降级为手动上传，衔接片段降级为仅首帧提交，不阻断主流程。
 4. **系统菜单配置**：
@@ -96,7 +96,7 @@ flowchart LR
 
 ### 工作区总览与项目管理
 
-进入「剧本生成 → 项目管理」，项目以卡片列表呈现，支持按标题搜索与新建项目；每张卡片展示该项目的**剧本数、出演角色数、关键帧数与视频数**，并提供「编辑 / 删除」操作。点击卡片进入项目工作区，顶部为项目信息与资产计数（剧本 / 出演角色 / 选中立绘 / 关键帧 / 视频）。
+进入「剧本生成 → 项目管理」，项目以卡片列表呈现，支持按标题搜索与新建项目；每张卡片展示该项目的**剧本数、出演角色数、关键帧数与视频数**，并提供「编辑 / 删除」操作。点击卡片进入项目工作区，顶部为项目信息与资产计数（剧本 / 出演角色 / 立绘登记 / 关键帧 / 视频）。
 
 项目工作区采用 **8 个子视图 Tab**：`概览`、`剧本`、`出演角色`、`关键帧`、`生成视频`、`视频成品`、`导出包`、`生成会话`；右侧为可折叠的 AI 创作抽屉。子视图标识写入 URL query（如 `?tab=keyframe`），支持深链接。
 

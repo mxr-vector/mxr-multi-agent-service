@@ -50,8 +50,8 @@
 - **THEN** 返回含 id、parent_id、menu_type、path、component、label、icon、perms、sort_order 等字段的扁平数组
 
 ### Requirement: 菜单种子数据
-`database/system_schema.sql` SHALL 内置可重复执行的种子数据：一个"系统管理"`dir` 节点及其下用户、角色、部门、菜单、字典、参数六个 `menu` 子节点，`component` 存前端组件键。
+`database/sql/base_seed.sql` SHALL 为新库提供“系统管理”`dir` 节点及用户、角色、部门、菜单、字典、参数等 `menu` 子节点，`component` 存前端组件键。
 
-#### Scenario: 重复执行种子脚本不产生重复数据
-- **WHEN** system_schema.sql 的种子 INSERT 被执行两次
-- **THEN** sys_menu 中系统管理相关节点仅存在一份（ON CONFLICT DO NOTHING）
+#### Scenario: 初始化系统管理菜单
+- **WHEN** 新数据库完成建表并导入基础种子
+- **THEN** sys_menu 中包含系统管理节点及相应子节点

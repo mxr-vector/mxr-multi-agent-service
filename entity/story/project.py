@@ -9,7 +9,16 @@ AI 创作工作台（story-ai-workspace）已消费。
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, Integer, String, Text, func, text
+from sqlalchemy import (
+    Index,
+    Boolean,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -104,6 +113,10 @@ class StoryProject(Base):
         }
 
 
+Index("idx_story_projects_user", StoryProject.user_id)
+Index("idx_story_projects_status", StoryProject.user_id, StoryProject.status)
+
+
 class StoryScript(Base):
     """
     剧本资产 ORM 模型（映射 story.story_scripts）。
@@ -113,7 +126,10 @@ class StoryScript(Base):
     """
 
     __tablename__ = "story_scripts"
-    __table_args__ = {"schema": "story"}
+    __table_args__ = (
+        UniqueConstraint("project_id", "version"),
+        {"schema": "story"},
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -162,6 +178,12 @@ class StoryScript(Base):
         }
 
 
+Index("idx_story_scripts_project", StoryScript.project_id)
+Index(
+    "idx_story_scripts_project_current", StoryScript.project_id, StoryScript.is_current
+)
+
+
 class StoryKeyframe(Base):
     """
     关键帧 ORM 模型（映射 story.story_keyframes）。
@@ -171,7 +193,10 @@ class StoryKeyframe(Base):
     """
 
     __tablename__ = "story_keyframes"
-    __table_args__ = {"schema": "story"}
+    __table_args__ = (
+        UniqueConstraint("project_id", "scene_no", "shot_no"),
+        {"schema": "story"},
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -222,6 +247,10 @@ class StoryKeyframe(Base):
         }
 
 
+Index("idx_story_keyframes_project", StoryKeyframe.project_id)
+Index("idx_story_keyframes_script", StoryKeyframe.script_id)
+
+
 class StoryKeyframeCharacter(Base):
     """
     关键帧出场角色 ORM 模型（映射 story.story_keyframe_characters）。
@@ -263,6 +292,9 @@ class StoryKeyframeCharacter(Base):
         }
 
 
+Index("idx_story_keyframe_characters_character", StoryKeyframeCharacter.character_id)
+
+
 class StoryProjectAsset(Base):
     """
     项目资产编排 ORM 模型（映射 story.story_project_assets）。
@@ -273,7 +305,10 @@ class StoryProjectAsset(Base):
     """
 
     __tablename__ = "story_project_assets"
-    __table_args__ = {"schema": "story"}
+    __table_args__ = (
+        UniqueConstraint("project_id", "asset_type", "asset_id"),
+        {"schema": "story"},
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -310,6 +345,14 @@ class StoryProjectAsset(Base):
         }
 
 
+Index(
+    "idx_story_project_assets_project",
+    StoryProjectAsset.project_id,
+    StoryProjectAsset.asset_type,
+    StoryProjectAsset.is_selected,
+)
+
+
 class StoryExportPackage(Base):
     """
     导出包 ORM 模型（映射 story.story_export_packages）。
@@ -319,7 +362,10 @@ class StoryExportPackage(Base):
     """
 
     __tablename__ = "story_export_packages"
-    __table_args__ = {"schema": "story"}
+    __table_args__ = (
+        UniqueConstraint("project_id", "export_type", "version"),
+        {"schema": "story"},
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

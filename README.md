@@ -125,7 +125,7 @@ vllm serve ./models/embeddings/Qwen3-Embedding-4B \
 
 1. **hosts 配置**：按[一.说明](#一说明)将 `env/host.txt` 内容写入系统 hosts（后端与前端均依赖 `server_host` 等主机名解析）
 2. **环境变量**：拷贝 `env/.env.sample` 生成 `env/.env.development` 并核对关键项（见 [RAG.md 5.2](readme/RAG.md)）
-3. **初始化数据库**：依次执行 `readme/sql/` 下三个脚本（见 [RAG.md 5.1](readme/RAG.md)）
+3. **初始化数据库**：按 [RAG.md 5.1](readme/RAG.md) 配置 `AUTO_CREATE_TABLES=true` 启动建表，再执行基础种子脚本
 4. **模型推理服务**：本地 vLLM 部署见[二.节](#二本地vllm推理框架部署)，或使用云端 OpenAI 兼容 API
 
 ## 4.1 后端启动

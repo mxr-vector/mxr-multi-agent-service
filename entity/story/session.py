@@ -8,7 +8,16 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Integer, SmallInteger, String, Text, func, text
+from sqlalchemy import (
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -65,6 +74,10 @@ class StorySession(Base):
         }
 
 
+Index("idx_story_sessions_project", StorySession.project_id)
+Index("idx_story_sessions_project_type", StorySession.project_id, StorySession.type)
+
+
 class StoryMessage(Base):
     """
     会话消息 ORM 模型（映射 story.story_messages）。
@@ -75,7 +88,10 @@ class StoryMessage(Base):
     """
 
     __tablename__ = "story_messages"
-    __table_args__ = {"schema": "story"}
+    __table_args__ = (
+        UniqueConstraint("session_id", "sequence"),
+        {"schema": "story"},
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -120,6 +136,14 @@ class StoryMessage(Base):
             "error": self.error,
             "created_at": format_datetime(self.created_at),
         }
+
+
+Index("idx_story_messages_session", StoryMessage.session_id)
+Index(
+    "idx_story_messages_session_created",
+    StoryMessage.session_id,
+    StoryMessage.created_at,
+)
 
 
 class StoryGenerationTask(Base):
@@ -205,3 +229,16 @@ class StoryGenerationTask(Base):
         if with_result_text:
             data["result_text"] = self.result_text
         return data
+
+
+Index("idx_story_generation_tasks_project", StoryGenerationTask.project_id)
+Index(
+    "idx_story_generation_tasks_project_status",
+    StoryGenerationTask.project_id,
+    StoryGenerationTask.status,
+)
+Index(
+    "idx_story_generation_tasks_target",
+    StoryGenerationTask.target_type,
+    StoryGenerationTask.target_id,
+)

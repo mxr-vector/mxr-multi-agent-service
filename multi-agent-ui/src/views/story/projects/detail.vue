@@ -113,7 +113,7 @@ async function handleEditSubmit(payload: StoryProjectPayload) {
                 <div class="head-stats">
                   <span>剧本 {{ project.script_count }}</span>
                   <span>出演角色 {{ project.character_count }}</span>
-                  <span>选中立绘 {{ project.art_count }}</span>
+                  <span>立绘登记 {{ project.art_count }}</span>
                   <span>关键帧 {{ project.keyframe_count }}</span>
                   <span>视频 {{ project.video_count }}</span>
                 </div>

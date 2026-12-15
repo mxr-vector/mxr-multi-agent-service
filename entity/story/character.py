@@ -8,7 +8,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, Integer, String, Text, func, text
+from sqlalchemy import Index, Boolean, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -74,6 +74,9 @@ class StoryCharacter(Base):
             "created_at": format_datetime(self.created_at),
             "updated_at": format_datetime(self.updated_at),
         }
+
+
+Index("idx_story_characters_user", StoryCharacter.user_id)
 
 
 class StoryCharacterArt(Base):
@@ -146,3 +149,11 @@ class StoryCharacterArt(Base):
             "created_at": format_datetime(self.created_at),
             "updated_at": format_datetime(self.updated_at),
         }
+
+
+Index("idx_story_arts_character", StoryCharacterArt.character_id)
+Index(
+    "idx_story_arts_character_primary",
+    StoryCharacterArt.character_id,
+    StoryCharacterArt.is_primary,
+)

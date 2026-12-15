@@ -1,7 +1,17 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Integer, SmallInteger, String, Text, func, text
+from sqlalchemy import (
+    CHAR,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -23,7 +33,10 @@ class Chunk(Base):
     """
 
     __tablename__ = "rag_chunks"
-    __table_args__ = {"schema": "rag"}
+    __table_args__ = (
+        UniqueConstraint("document_id", "document_version", "level", "chunk_index"),
+        {"schema": "rag"},
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -55,7 +68,7 @@ class Chunk(Base):
     page_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
     page_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
     chunk_metadata: Mapped[dict] = mapped_column(
         "metadata", JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
@@ -85,3 +98,10 @@ class Chunk(Base):
             "metadata": self.chunk_metadata,
             "created_at": format_datetime(self.created_at),
         }
+
+
+Index("idx_rag_chunks_dept", Chunk.dept_id)
+Index("idx_rag_chunks_document", Chunk.document_id, Chunk.document_version)
+Index("idx_rag_chunks_parent", Chunk.parent_chunk_id)
+Index("idx_rag_chunks_level", Chunk.level)
+Index("idx_rag_chunks_metadata_gin", Chunk.chunk_metadata, postgresql_using="gin")

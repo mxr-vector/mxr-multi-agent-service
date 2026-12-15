@@ -1,5 +1,6 @@
 import uuid
 
+from sqlalchemy import Index
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,3 +29,6 @@ class RoleMenu(Base):
             "role_id": format_id(self.role_id),
             "menu_id": format_id(self.menu_id),
         }
+
+
+Index("idx_sys_role_menu_menu", RoleMenu.menu_id)

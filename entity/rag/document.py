@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Integer, String, Text, func, text
+from sqlalchemy import CHAR, Index, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -50,7 +50,7 @@ class Document(Base):
     doc_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
-    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
     doc_metadata: Mapped[dict] = mapped_column(
         "metadata", JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
@@ -103,3 +103,31 @@ class Document(Base):
             "created_at": format_datetime(self.created_at),
             "updated_at": format_datetime(self.updated_at),
         }
+
+
+Index("idx_rag_documents_dept", Document.dept_id)
+Index("idx_rag_documents_kb", Document.knowledge_base_id)
+Index("idx_rag_documents_folder", Document.folder_id)
+Index("idx_rag_documents_source_hash", Document.source_uri, Document.content_hash)
+Index(
+    "uq_rag_documents_kb_source",
+    Document.knowledge_base_id,
+    Document.source_uri,
+    unique=True,
+    postgresql_where=Document.status != "deleted",
+)
+Index(
+    "idx_rag_documents_metadata_gin",
+    Document.doc_metadata,
+    postgresql_using="gin",
+)
+Index(
+    "idx_rag_documents_status",
+    Document.status,
+    postgresql_where=Document.status != "deleted",
+)
+Index(
+    "idx_rag_documents_valid_until",
+    Document.valid_until,
+    postgresql_where=Document.valid_until.is_not(None),
+)

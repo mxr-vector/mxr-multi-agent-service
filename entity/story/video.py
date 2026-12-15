@@ -8,7 +8,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Integer, String, Text, func, text
+from sqlalchemy import Index, BigInteger, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -106,3 +106,13 @@ class StoryVideo(Base):
             "created_at": format_datetime(self.created_at),
             "updated_at": format_datetime(self.updated_at),
         }
+
+
+Index("idx_story_videos_project", StoryVideo.project_id)
+Index("idx_story_videos_keyframe", StoryVideo.keyframe_id)
+Index(
+    "idx_story_videos_source_status",
+    StoryVideo.project_id,
+    StoryVideo.source,
+    StoryVideo.status,
+)

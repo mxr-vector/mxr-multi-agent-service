@@ -23,6 +23,7 @@ from service.story.session import (
     reset_stale_generating_messages as reset_stale_story_generating,
 )
 from service.rag.document import DocumentService
+from database.schema import create_business_schema
 from utils.logger import logger
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,8 +33,13 @@ from utils.env import ENV
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 配置快照加载（fail-fast）：模型配置与运行参数的运行期事实源，
-    # 必须先于图节点/工厂的首次使用；缺配置或校验失败即抛异常拒绝启动
+    if ENV.auto_create_tables:
+        await create_business_schema()
+        logger.info(
+            "[DB] 业务表结构创建完成；新库需单独导入 database/sql/base_seed.sql"
+        )
+
+    # 配置快照依赖 sys 表和种子数据，缺配置或校验失败即拒绝启动。
     await CFG.load()
 
     # 启动清扫 + 持久化装配：以下任务相互独立，并发执行缩短冷启动
@@ -58,7 +64,7 @@ async def lifespan(app: FastAPI):
             reset_stale_draw_generating(),
         ),
         _guarded(
-            "[STORY]（确认已执行 story_alter_ai_workspace.sql / story_alter_video_generation.sql 后重启恢复）",
+            "[STORY]",
             reset_stale_story_generating(),
         ),
         _guarded(

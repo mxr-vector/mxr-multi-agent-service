@@ -100,7 +100,7 @@ class ProjectRepository:
     async def recount_assets(self, project: StoryProject) -> StoryProject:
         """按资产表真实数量重算冗余计数（与统计视图口径一致）。
 
-        剧本数按剧本表；角色数/立绘数按编排表（出演登记/选中立绘）；
+        剧本数按剧本表；角色数/立绘数按编排表登记数量（不区分是否选中）；
         关键帧数排除 archived；视频数按视频表。
         """
         project_id = project.id

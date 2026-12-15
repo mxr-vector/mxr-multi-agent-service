@@ -202,6 +202,11 @@ class ENV_CONFIG:
     """
 
     @property
+    def auto_create_tables(self) -> bool:
+        """是否在服务启动时按 entity 元数据创建缺失的业务表。"""
+        return self.get_bool("AUTO_CREATE_TABLES", False)
+
+    @property
     def postgres_host(self) -> str:
         """真默认值：缺配置时回落 localhost，而非 require 抛错（旧写法 require(...) or "x"
         的 or 分支是死代码——require 缺失即抛错，仅在空串时才生效）"""
