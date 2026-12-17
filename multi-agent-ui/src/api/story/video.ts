@@ -1,6 +1,6 @@
 import request, { type ApiResult } from "@/utils/request";
 import type { PageResult } from "@/api/rag";
-import { STORY_PROJECT_URL, STORY_VIDEO_URL } from "./index";
+import { STORY_PROJECT_URL, STORY_VIDEO_GENERATION_URL, STORY_VIDEO_URL } from "./index";
 
 // ============================================================
 // 类型定义（对齐后端 routers/story 契约，字段一律 snake_case）
@@ -10,12 +10,7 @@ import { STORY_PROJECT_URL, STORY_VIDEO_URL } from "./index";
 export type StoryVideoSource = "upload" | "generated";
 
 /** 视频状态：生成中排队 / 生成中 / 完成 / 失败 / 已中止 */
-export type StoryVideoStatus =
-  | "queued"
-  | "generating"
-  | "done"
-  | "failed"
-  | "cancelled";
+export type StoryVideoStatus = "queued" | "generating" | "done" | "failed" | "cancelled";
 
 /** 视频成品 VO（单镜头片段） */
 export interface StoryVideoVO {
@@ -171,6 +166,98 @@ export interface StoryVideoGenerationOptions {
   supports_last_frame?: boolean;
 }
 
+/** 独立视频生成模式：首尾帧 / 参考图 */
+export type StoryVideoGenerationMode = "first_last" | "reference";
+
+/** 独立视频生成记录 VO（对话式生成历史） */
+export interface StoryVideoGenerationVO {
+  id: string;
+  user_id: string;
+  mode: StoryVideoGenerationMode;
+  prompt: string;
+  first_frame_file: string | null;
+  last_frame_file: string | null;
+  reference_files: string[] | null;
+  resolution: string | null;
+  ratio: string | null;
+  duration: number | null;
+  status: StoryVideoStatus;
+  video_file: string | null;
+  cover_file: string | null;
+  duration_ms: number | null;
+  file_size: number | null;
+  width: number | null;
+  height: number | null;
+  model: string | null;
+  generation_params?: Record<string, unknown> | null;
+  external_task_id: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 独立视频生成游标分页结果 */
+export interface StoryVideoGenerationPage {
+  items: StoryVideoGenerationVO[];
+  next_cursor: string | null;
+}
+
+/** 独立视频生成请求体 */
+export interface StoryVideoGenerationCreatePayload {
+  mode: StoryVideoGenerationMode;
+  prompt: string;
+  first_frame_file?: string;
+  last_frame_file?: string;
+  reference_files?: string[];
+  resolution?: string;
+  ratio?: string;
+  duration?: number;
+}
+
+// ============================================================
+// 独立视频生成 API
+// ============================================================
+export const videoGenerationApi = {
+  /** 按 (created_at, id) 游标分页列出当前用户的生成记录（最新在前） */
+  list(params: { limit?: number; cursor?: string } = {}) {
+    return request.get<StoryVideoGenerationPage, ApiResult<StoryVideoGenerationPage>>(
+      STORY_VIDEO_GENERATION_URL.root,
+      { params }
+    );
+  },
+  /** 按 id 批量查询当前用户的生成状态（在途轮询） */
+  statuses(ids: string[]) {
+    return request.get<StoryVideoGenerationVO[], ApiResult<StoryVideoGenerationVO[]>>(
+      STORY_VIDEO_GENERATION_URL.status,
+      { params: { ids } }
+    );
+  },
+  /** 创建一条视频生成任务 */
+  create(payload: StoryVideoGenerationCreatePayload) {
+    return request.post<StoryVideoGenerationVO, ApiResult<StoryVideoGenerationVO>>(
+      STORY_VIDEO_GENERATION_URL.root,
+      payload
+    );
+  },
+  /** 中止在途视频生成 */
+  stop(id: string) {
+    return request.post<{ cancelled: boolean }, ApiResult<{ cancelled: boolean }>>(
+      STORY_VIDEO_GENERATION_URL.stop(id)
+    );
+  },
+  /** 删除生成记录 */
+  remove(id: string) {
+    return request.delete<null, ApiResult<null>>(STORY_VIDEO_GENERATION_URL.byId(id));
+  },
+  /** 下载生成视频（Authorization 请求头获取 Blob，避免 JWT 进入 URL/访问日志） */
+  download(id: string) {
+    return request.get<Blob, Blob>(STORY_VIDEO_GENERATION_URL.download(id), {
+      responseType: "blob",
+      timeout: 120000,
+    });
+  },
+};
+
 // ============================================================
 // API
 // ============================================================
@@ -255,6 +342,13 @@ export const videoApi = {
     return request.post<{ stopped_count: number }, ApiResult<{ stopped_count: number }>>(
       STORY_PROJECT_URL.stopAllVideos(projectId)
     );
+  },
+  /** 下载单个生成片段（Authorization 请求头获取 Blob） */
+  download(id: string) {
+    return request.get<Blob, Blob>(STORY_VIDEO_URL.download(id), {
+      responseType: "blob",
+      timeout: 120000,
+    });
   },
   /** 编辑视频登记字段 */
   update(id: string, payload: StoryVideoUpdatePayload) {

@@ -18,7 +18,14 @@ Story 系统是面向短剧、漫剧（动态漫/动画漫剧）、商业广告�
 3. **FFmpeg（可选但建议安装）**
    - 用于视频成品首帧封面抽取与「关联集」衔接片段的首尾帧抽取；缺失时封面降级为手动上传，衔接片段降级为仅首帧提交，不阻断主流程。
 4. **系统菜单配置**：
-   - 确认系统管理内已挂载「剧本生成」菜单组（含「项目管理」与「角色库」，前端对应路由 `story/projects` 与 `story/character`），并为目标角色分配访问权限。
+   - 确认系统管理内已挂载「剧本生成」菜单组（含「视频生成」「项目管理」与「角色库」，前端对应路由 `story/video`、`story/projects` 与 `story/character`），并为目标角色分配访问权限。
+5. **存量库升级（独立视频生成）**：
+   - 已有部署默认 `AUTO_CREATE_TABLES=false`，升级后需执行一次幂等脚本：
+     ```bash
+     psql "$DATABASE_URL" -f database/sql/upgrade_video_generation.sql
+     ```
+     脚本会创建 `story.story_video_generations` 表与索引、在「剧本生成」下补「视频生成」菜单，并给已拥有「剧本生成」目录的角色补授该菜单。
+   - 也可手动在「系统管理 → 菜单管理」新增菜单（挂到「剧本生成」目录，路径 `/story/video/index`，组件 `story-video`），再到「角色管理」为目标角色勾选菜单权限，并按 `entity/story/video_generation.py` 建表。
 
 ---
 
@@ -75,6 +82,7 @@ flowchart TD
 | **不可变导出包 (`story_export_packages`)** | 项目级快照 | 固化「当前剧本 + 出演角色 + 选中关键帧」生成的统一素材包（ZIP，不含视频），按 `(项目, 导出类型)` 版本递增，支持溯源 |
 | **生成视频 / 章节片段 (`story_videos`, `source='generated'`)** | 项目级 | 站内视频模型按章节把当前剧本与全部关键帧组合后生成的一个章节片段；记录整章提示词、参考关键帧、分辨率/画幅/时长等生成参数与 `queued → generating → done / failed / cancelled` 状态，支持重抽、集间首尾帧衔接片段与单片段下载 |
 | **视频成品归档 (`story_videos`, `source='upload'`)** | 项目级 | 外部模型生成后回收归档的单镜头片段或长视频成片；记录首帧封面、生成平台备注与关键帧/剧本/导出包溯源；站内生成片段也会同步展示在该面板，整片由用户下载片段后外部组装 |
+| **独立视频生成 (`story_video_generations`)** | 用户级 | 不依赖项目的对话式视频生成记录：支持首尾帧（首帧必填、尾帧可选）或参考图（最多 9 张）两种模式，按用户归属保存提示词、输入图片、规格参数与生成状态，完成后可播放/下载/删除 |
 
 ---
 
@@ -301,6 +309,19 @@ flowchart LR
 
 ---
 
+### 独立视频生成（剧本生成 → 视频生成）
+
+不依赖项目的对话式视频生成入口，适合快速试片或单镜头直出：
+
+1. 进入 **「剧本生成 → 视频生成」** 页面，在底部选择 **首尾帧** 或 **参考图** 模式，并按需调整分辨率/画幅/时长（档位来自字典与模型配置）；
+2. **首尾帧模式**：上传首帧（必选）与尾帧（可选）；当前模型不支持尾帧时仅使用首帧生成；
+3. **参考图模式**：上传最多 9 张参考图，提示词中可用 `【图1】【图2】` 按上传顺序引用；
+4. 输入提示词后回车或点击 **「生成视频」** 提交，任务按用户并发上限排队；页面以对话流展示历史，生成中可停止，完成后可直接播放、下载视频或删除记录（删除会清理生成文件）。
+
+> 通用图片上传接口 `/story/upload-image` 会将图片落盘到当前用户上传目录；生成接口只接受该用户目录下的图片路径。
+
+---
+
 ## 4. 关键设计规范与技术特色
 
 ### 4.1 双轨输出契约（Dual-Track Output Contract）
@@ -406,6 +427,11 @@ flowchart LR
 | | `POST` | `/story/videos/{video_id}/stop` | 中止在途视频生成任务（链内章节会中止整链） |
 | | `POST` | `/story/projects/{project_id}/videos/stop-all` | 中止项目下全部在途视频任务 |
 | | `GET` | `/story/videos/{video_id}/download` | 下载章节视频片段（附件流） |
+| **独立视频生成** | `GET` / `POST` | `/story/video-generations` | 按 `(created_at, id)` 游标分页列出当前用户的生成记录（`limit` + `cursor`）/ 创建一条首尾帧或参考图视频生成任务 |
+| | `GET` | `/story/video-generations/status` | 按任务 id 批量查询在当前用户名下的生成状态（在途轮询） |
+| | `POST` | `/story/video-generations/{generation_id}/stop` | 中止在途生成任务 |
+| | `GET` | `/story/video-generations/{generation_id}/download` | 下载已完成的生成视频（附件流；前端以 Authorization 请求头获取） |
+| | `DELETE` | `/story/video-generations/{generation_id}` | 删除生成记录并清理生成文件 |
 | **视频成品** | `POST` / `GET` | `/story/projects/{project_id}/videos` | 上传登记外部视频成品 / 分页查询视频列表（可按来源/状态过滤） |
 | | `PUT` / `DELETE` | `/story/videos/{video_id}` | 编辑视频元数据 / 删除视频 |
 | | `POST` | `/story/videos/{video_id}/cover` | 手动上传或更换视频封面 |

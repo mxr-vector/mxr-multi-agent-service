@@ -110,6 +110,20 @@ export const STORY_VIDEO_URL = {
   projectCover: (id: string) => `${BASE}/videos/${id}/project-cover`,
 } as const;
 
+/** 独立视频生成接口地址（对话式首尾帧/参考图直接生成） */
+export const STORY_VIDEO_GENERATION_URL = {
+  /** 游标分页列表 / 新建 */
+  root: `${BASE}/video-generations`,
+  /** 在途任务状态批量查询 */
+  status: `${BASE}/video-generations/status`,
+  /** 删除 */
+  byId: (id: string) => `${BASE}/video-generations/${id}`,
+  /** 中止在途生成 */
+  stop: (id: string) => `${BASE}/video-generations/${id}/stop`,
+  /** 下载生成视频（附件流） */
+  download: (id: string) => `${BASE}/video-generations/${id}/download`,
+} as const;
+
 /** 导出包接口地址 */
 export const STORY_EXPORT_URL = {
   /** 详情 */

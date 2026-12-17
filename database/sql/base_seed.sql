@@ -167,7 +167,8 @@ values  ('01900000-0000-7000-8000-000000000002', '01900000-0000-7000-8000-000000
         ('019fa2b3-6a3f-73f0-bc5a-7adb54c3cf56', '019fa292-b518-785e-9422-262b2239df5b', 'menu', 'document', '/rag/document/index', 'rag-document', '文档管理', 'List', null, true, 1, 'active', '2026-07-27 08:31:34.972524 +00:00', '2026-08-13 00:54:25.239195 +00:00'),
         ('01900000-0000-7000-8000-000000000008', '019fa2c4-50f2-7b8a-b703-94abbe1b4f31', 'menu', 'draw', '/draw-design/draw/index', 'draw', 'AI 绘图', 'workflow', null, true, 30, 'active', '2026-07-30 07:28:53.757799 +00:00', '2026-08-13 00:54:59.658453 +00:00'),
         ('019ff546-1892-736b-9a18-cf978ef14fcd', '019fa2bc-83fe-7016-a522-505abbdaf2f4', 'menu', 'character', '/story/character/index', 'story-character', '角色库', 'Avatar', null, true, 0, 'active', '2026-08-12 09:20:39.564919 +00:00', '2026-08-31 08:00:00.000000 +00:00'),
-        ('019ff89c-62e3-7d54-bf37-6dbfccc66fed', '019fa2bc-83fe-7016-a522-505abbdaf2f4', 'menu', 'projects', '/story/projects/index', 'story-projects', '项目管理', 'Film', null, true, 1, 'active', '2026-08-13 00:53:46.335818 +00:00', '2026-08-31 08:00:00.000000 +00:00');
+        ('019ff89c-62e3-7d54-bf37-6dbfccc66fed', '019fa2bc-83fe-7016-a522-505abbdaf2f4', 'menu', 'projects', '/story/projects/index', 'story-projects', '项目管理', 'Film', null, true, 1, 'active', '2026-08-13 00:53:46.335818 +00:00', '2026-08-31 08:00:00.000000 +00:00'),
+        ('01a0f3b2-0001-7000-8000-000000000201', '019fa2bc-83fe-7016-a522-505abbdaf2f4', 'menu', 'video-generation', '/story/video/index', 'story-video', '视频生成', 'VideoCamera', null, true, 2, 'active', '2026-12-17 06:00:00 +00:00', '2026-12-17 06:00:00 +00:00');
 
 --
 -- TOC entry 5164 (class 0 OID 41516)

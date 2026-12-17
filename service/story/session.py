@@ -28,6 +28,7 @@ from database.story.session import (
     SessionRepository,
 )
 from database.story.video import VideoRepository
+from database.story.video_generation import VideoGenerationRepository
 from exception.bad_except import bad_except
 from service.story.storage import SESSION_ASSET_ROOT, rmdir_if_empty, unlink_quietly
 from utils.logger import logger
@@ -88,12 +89,20 @@ async def reset_stale_generating_messages() -> int:
             await session.commit()
     except Exception as exc:
         logger.warning(f"[STORY] 中断视频任务清扫失败: {exc}")
-    total = message_count + task_count + keyframe_count + video_count
+    studio_count = 0
+    try:
+        async with get_session() as session:
+            studio_count = await VideoGenerationRepository(session).reset_stale_generating()
+            await session.commit()
+    except Exception as exc:
+        logger.warning(f"[STORY] 中断独立视频任务清扫失败: {exc}")
+    total = message_count + task_count + keyframe_count + video_count + studio_count
     if total:
         logger.warning(
             f"[STORY] 启动清扫：{message_count} 条残留 generating 消息、"
             f"{task_count} 个残留在途任务、{keyframe_count} 个残留 generating 关键帧、"
-            f"{video_count} 个中断的视频生成任务已置为 failed"
+            f"{video_count} 个中断的视频生成任务、"
+            f"{studio_count} 个中断的独立视频生成任务已置为 failed"
         )
     return total
 

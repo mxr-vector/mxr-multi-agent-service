@@ -7,16 +7,10 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { getToken } from "@/utils/auth";
 import { useDictStore } from "@/stores/dictStore";
-import {
-  STORY_VIDEO_URL,
-  storyFileUrl,
-  videoApi,
-  type StoryVideoLinkVO,
-  type StoryVideoVO,
-} from "@/api/story";
+import { storyFileUrl, videoApi, type StoryVideoLinkVO, type StoryVideoVO } from "@/api/story";
 import { confirmDanger } from "@/utils/confirm";
+import { saveBlobFile } from "@/utils/download";
 
 const props = defineProps<{
   projectId: string;
@@ -128,9 +122,7 @@ const flow = computed<FlowItem[]>(() => {
 });
 
 const activeLinks = computed(() =>
-  links.value.filter(
-    (link) => link.status === "queued" || link.status === "generating"
-  )
+  links.value.filter((link) => link.status === "queued" || link.status === "generating")
 );
 
 function isActive(link?: StoryVideoLinkVO | null): boolean {
@@ -331,25 +323,22 @@ function safeFilename(name: string): string {
   return name.replace(/[\\/:*?"<>|]+/g, "_").trim() || "视频片段";
 }
 
-function handleDownload(video?: StoryVideoVO | null) {
+async function handleDownload(video?: StoryVideoVO | null) {
   if (!video?.video_file) {
     ElMessage.info("该片段尚未生成完成");
     return;
   }
-  const token = getToken();
-  const base = import.meta.env.VITE_APP_BASE_API || "";
   const dot = video.video_file.lastIndexOf(".");
   const suffix = dot !== -1 ? video.video_file.slice(dot) : ".mp4";
   const filename = `${safeFilename(video.title || "视频片段")}${suffix}`;
-  const url = `${base}${STORY_VIDEO_URL.download(video.id)}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  setTimeout(() => document.body.removeChild(link), 2000);
-  ElMessage.success("片段下载已开始");
+  try {
+    const blob = await videoApi.download(video.id);
+    if (await saveBlobFile(blob, filename)) {
+      ElMessage.success("片段下载已开始");
+    }
+  } catch {
+    // 错误拦截器统一提示
+  }
 }
 </script>
 
@@ -374,7 +363,12 @@ function handleDownload(video?: StoryVideoVO | null) {
 
     <div v-loading="loading" class="flow-wrap">
       <div v-if="episodes.length >= 2" class="flow-list">
-        <template v-for="item in flow" :key="item.type === 'episode' ? `ep-${item.episode.id}` : `link-${item.from.id}-${item.to.id}`">
+        <template
+          v-for="item in flow"
+          :key="
+            item.type === 'episode' ? `ep-${item.episode.id}` : `link-${item.from.id}-${item.to.id}`
+          "
+        >
           <div v-if="item.type === 'episode'" class="episode-card">
             <el-image
               v-if="item.episode.cover_file"
@@ -386,7 +380,9 @@ function handleDownload(video?: StoryVideoVO | null) {
             <div class="episode-body">
               <div class="episode-title">
                 {{ episodeLabel(item.episode) }}
-                <span v-if="item.episode.title" class="episode-sub"> · {{ item.episode.title }}</span>
+                <span v-if="item.episode.title" class="episode-sub">
+                  · {{ item.episode.title }}
+                </span>
               </div>
               <div class="episode-meta">{{ formatDuration(item.episode.duration_ms) }}</div>
               <div class="episode-actions">
@@ -409,8 +405,7 @@ function handleDownload(video?: StoryVideoVO | null) {
               <el-tag
                 v-if="
                   item.link &&
-                  (item.link.from_video_id !== item.from.id ||
-                    item.link.to_video_id !== item.to.id)
+                  (item.link.from_video_id !== item.from.id || item.link.to_video_id !== item.to.id)
                 "
                 size="small"
                 type="warning"
@@ -520,7 +515,11 @@ function handleDownload(video?: StoryVideoVO | null) {
           />
           <el-option v-if="!ratioOptions.length" label="自适应" value="adaptive" />
         </el-select>
-        <el-select v-model="duration" class="setting-select setting-duration" placeholder="片段时长">
+        <el-select
+          v-model="duration"
+          class="setting-select setting-duration"
+          placeholder="片段时长"
+        >
           <el-option
             v-for="item in durationOptions"
             :key="item.value"
@@ -537,9 +536,7 @@ function handleDownload(video?: StoryVideoVO | null) {
       />
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitLink">
-          开始生成
-        </el-button>
+        <el-button type="primary" :loading="submitting" @click="submitLink">开始生成</el-button>
       </template>
     </el-dialog>
 

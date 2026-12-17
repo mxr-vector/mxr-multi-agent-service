@@ -74,6 +74,11 @@ _VIDEO_UPDATABLE = {
 }
 
 
+def ffprobe_available() -> bool:
+    """运行环境是否具备 ffprobe（缺失时调用方需降级为纯容器魔数校验）。"""
+    return _FFPROBE is not None
+
+
 def probe_video_meta(path: Path) -> dict:
     """ffprobe 尽力解析 duration_ms/width/height，失败返回空字典（不抛异常）。"""
     if _FFPROBE is None:

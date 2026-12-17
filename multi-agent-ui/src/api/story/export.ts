@@ -56,8 +56,9 @@ export const exportApi = {
   },
   /** 下载导出包 ZIP（含剧本、人物立绘、关键帧及完整说明） */
   download(id: string) {
-    return request.get<Blob>(STORY_EXPORT_URL.download(id), {
+    return request.get<Blob, Blob>(STORY_EXPORT_URL.download(id), {
       responseType: "blob",
+      timeout: 120000,
     });
   },
 };

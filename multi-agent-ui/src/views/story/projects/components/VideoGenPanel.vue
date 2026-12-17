@@ -10,9 +10,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useDictStore } from "@/stores/dictStore";
-import { getToken } from "@/utils/auth";
 import {
-  STORY_VIDEO_URL,
   collectPages,
   storyFileUrl,
   videoApi,
@@ -21,6 +19,7 @@ import {
   type StoryVideoVO,
 } from "@/api/story";
 import { confirmDanger } from "@/utils/confirm";
+import { saveBlobFile } from "@/utils/download";
 
 const props = defineProps<{
   projectId: string;
@@ -124,10 +123,7 @@ function chapterKey(chapter: StoryVideoPlanChapter): string {
 function chapterTitle(chapter: StoryVideoPlanChapter): string {
   if (chapter.chapter_no == null) return chapter.title;
   const prefix = `第${chapter.chapter_no}集`;
-  if (
-    chapter.title.startsWith(prefix) ||
-    chapter.title.startsWith(`第${chapter.chapter_no}章`)
-  ) {
+  if (chapter.title.startsWith(prefix) || chapter.title.startsWith(`第${chapter.chapter_no}章`)) {
     return chapter.title;
   }
   return `${prefix} · ${chapter.title}`;
@@ -163,9 +159,7 @@ const latestDoneByEpisode = computed<Record<string, StoryVideoVO>>(() => {
 });
 
 const activeVideos = computed(() =>
-  videos.value.filter(
-    (video) => video.status === "queued" || video.status === "generating"
-  )
+  videos.value.filter((video) => video.status === "queued" || video.status === "generating")
 );
 const isBusy = computed(() => activeVideos.value.length > 0);
 
@@ -173,9 +167,7 @@ function latestChapterVideo(chapter: StoryVideoPlanChapter): StoryVideoVO | unde
   return latestByEpisode.value[chapterKey(chapter)];
 }
 
-function latestDoneChapterVideo(
-  chapter: StoryVideoPlanChapter
-): StoryVideoVO | undefined {
+function latestDoneChapterVideo(chapter: StoryVideoPlanChapter): StoryVideoVO | undefined {
   return latestDoneByEpisode.value[chapterKey(chapter)];
 }
 
@@ -291,9 +283,7 @@ function togglePrompt(chapter: StoryVideoPlanChapter) {
 }
 
 function chapterKeyframeIds(chapter: StoryVideoPlanChapter): string[] {
-  return useImages.value
-    ? chapter.keyframe_ids
-    : chapter.shots.map((shot) => shot.keyframe_id);
+  return useImages.value ? chapter.keyframe_ids : chapter.shots.map((shot) => shot.keyframe_id);
 }
 
 function draftPrompt(chapter: StoryVideoPlanChapter): string {
@@ -328,9 +318,7 @@ async function generateChapter(chapter: StoryVideoPlanChapter) {
   }
   const ids = chapterKeyframeIds(chapter);
   if (!ids.length) {
-    ElMessage.warning(
-      useImages.value ? "本章没有已出图的关键帧" : "本章没有可用的关键帧"
-    );
+    ElMessage.warning(useImages.value ? "本章没有已出图的关键帧" : "本章没有可用的关键帧");
     return;
   }
   if (!draftPrompt(chapter)) {
@@ -341,7 +329,7 @@ async function generateChapter(chapter: StoryVideoPlanChapter) {
     await ElMessageBox.confirm(
       useImages.value
         ? `将把本章 ${ids.length} 张关键帧作为参考图，一次性生成 1 个章节片段。\n` +
-          "生成完成后可下载片段，自行在外部剪辑组装。"
+            "生成完成后可下载片段，自行在外部剪辑组装。"
         : "将以整章提示词进行文生视频，一次性生成 1 个章节片段。\n生成完成后可下载片段，自行在外部剪辑组装。",
       "生成本章片段",
       { confirmButtonText: "开始生成", cancelButtonText: "取消", type: "info" }
@@ -386,13 +374,9 @@ async function generateAllChapters() {
     return;
   }
   batchSubmitting.value = true;
-  const results = await Promise.allSettled(
-    targets.map((chapter) => submitChapter(chapter))
-  );
+  const results = await Promise.allSettled(targets.map((chapter) => submitChapter(chapter)));
   batchSubmitting.value = false;
-  const ok = results.filter(
-    (result) => result.status === "fulfilled" && result.value
-  ).length;
+  const ok = results.filter((result) => result.status === "fulfilled" && result.value).length;
   const failed = results.length - ok;
   if (failed === 0) {
     ElMessage.success(`已提交 ${ok} 个章节的生成任务`);
@@ -407,11 +391,11 @@ async function generateAllChapters() {
 async function handleStop(video?: StoryVideoVO) {
   if (!video) return;
   try {
-    await ElMessageBox.confirm(
-      `确定中止片段「${video.title || "未命名"}」的生成吗？`,
-      "中止生成",
-      { confirmButtonText: "确定中止", cancelButtonText: "继续生成", type: "warning" }
-    );
+    await ElMessageBox.confirm(`确定中止片段「${video.title || "未命名"}」的生成吗？`, "中止生成", {
+      confirmButtonText: "确定中止",
+      cancelButtonText: "继续生成",
+      type: "warning",
+    });
   } catch {
     return;
   }
@@ -453,25 +437,22 @@ function safeFilename(name: string): string {
   return name.replace(/[\\/:*?"<>|]+/g, "_").trim() || "视频片段";
 }
 
-function handleDownload(video?: StoryVideoVO) {
+async function handleDownload(video?: StoryVideoVO) {
   if (!video?.video_file) {
     ElMessage.info("该片段尚未生成完成");
     return;
   }
-  const token = getToken();
-  const base = import.meta.env.VITE_APP_BASE_API || "";
   const dot = video.video_file.lastIndexOf(".");
   const suffix = dot !== -1 ? video.video_file.slice(dot) : ".mp4";
   const filename = `${safeFilename(video.title || "视频片段")}${suffix}`;
-  const url = `${base}${STORY_VIDEO_URL.download(video.id)}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  setTimeout(() => document.body.removeChild(link), 2000);
-  ElMessage.success("片段下载已开始");
+  try {
+    const blob = await videoApi.download(video.id);
+    if (await saveBlobFile(blob, filename)) {
+      ElMessage.success("片段下载已开始");
+    }
+  } catch {
+    // 错误拦截器统一提示
+  }
 }
 
 const playVisible = ref(false);
@@ -488,9 +469,7 @@ function openPlay(video?: StoryVideoVO) {
 
 async function handleDelete(video?: StoryVideoVO) {
   if (!video) return;
-  const confirmed = await confirmDanger(
-    `确定删除片段「${video.title || "未命名"}」吗？`
-  );
+  const confirmed = await confirmDanger(`确定删除片段「${video.title || "未命名"}」吗？`);
   if (!confirmed) return;
   try {
     await videoApi.remove(video.id);
@@ -520,7 +499,8 @@ function goExport() {
           <div class="gen-title">按章节生成视频片段</div>
           <div class="gen-desc">
             系统已把本章剧本和全部关键帧按位置组合成一份生成单元；确认或修改整章提示词后点击一次，
-            即可提交该章全部关键帧生成 1 个视频片段。各章独立并发生成，跨集画面衔接可在「关联集」中处理。
+            即可提交该章全部关键帧生成 1
+            个视频片段。各章独立并发生成，跨集画面衔接可在「关联集」中处理。
           </div>
         </div>
         <div class="gen-actions">
@@ -535,7 +515,9 @@ function goExport() {
           >
             批量生成未完成章节
           </el-button>
-          <el-button text type="primary" :loading="loading" @click="refreshPlan">刷新编排</el-button>
+          <el-button text type="primary" :loading="loading" @click="refreshPlan">
+            刷新编排
+          </el-button>
           <el-button text type="primary" @click="goExport">导出素材（外部生成）</el-button>
           <el-button v-if="isBusy" type="danger" plain size="small" @click="handleStopAll">
             中止全部任务
@@ -581,17 +563,12 @@ function goExport() {
     <!-- 章节生成单元 -->
     <div v-loading="loading" class="plan-wrap">
       <template v-if="chapters.length">
-        <section
-          v-for="chapter in chapters"
-          :key="chapterKey(chapter)"
-          class="chapter-card"
-        >
+        <section v-for="chapter in chapters" :key="chapterKey(chapter)" class="chapter-card">
           <header class="chapter-head">
             <div class="chapter-heading">
               <span class="chapter-title">{{ chapterTitle(chapter) }}</span>
               <span class="chapter-meta">
-                {{ chapter.shots.length }} 个镜头 ·
-                {{ chapterImageCount(chapter) }} 张图
+                {{ chapter.shots.length }} 个镜头 · {{ chapterImageCount(chapter) }} 张图
               </span>
               <el-tag
                 v-if="latestChapterVideo(chapter)"
@@ -599,7 +576,10 @@ function goExport() {
                 size="small"
                 class="chapter-status"
               >
-                {{ STATUS_LABEL[latestChapterVideo(chapter)?.status || ''] || latestChapterVideo(chapter)?.status }}
+                {{
+                  STATUS_LABEL[latestChapterVideo(chapter)?.status || ""] ||
+                  latestChapterVideo(chapter)?.status
+                }}
               </el-tag>
               <span v-if="latestChapterVideo(chapter)?.duration_ms" class="chapter-meta">
                 {{ formatDuration(latestChapterVideo(chapter)?.duration_ms ?? null) }}

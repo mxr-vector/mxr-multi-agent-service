@@ -5,9 +5,9 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { Download, View } from "@element-plus/icons-vue";
-import { exportApi, storyFileUrl, STORY_EXPORT_URL, type StoryExportPackageVO } from "@/api/story";
+import { exportApi, storyFileUrl, type StoryExportPackageVO } from "@/api/story";
 import { formatDateTime } from "@/utils/format";
-import { getToken } from "@/utils/auth";
+import { saveBlobFile } from "@/utils/download";
 
 const props = defineProps<{
   projectId: string;
@@ -58,28 +58,16 @@ async function handleCreate() {
 }
 
 // —— 下载 ZIP ——
-function handleDownload(pkg: StoryExportPackageVO) {
+async function handleDownload(pkg: StoryExportPackageVO) {
   downloadingId.value = pkg.id;
   try {
-    const token = getToken();
-    const base = import.meta.env.VITE_APP_BASE_API || "";
     const filename = `${pkg.name || "export"}.zip`;
-    // 采用浏览器原生直链下载通道（由浏览器原生接管下载进度条与落盘，杜绝 Blob 被提前 revoke 导致的无响应）
-    const downloadUrl = `${base}${STORY_EXPORT_URL.download(pkg.id)}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
-
-    const link = document.createElement("a");
-    link.href = downloadUrl;
-    link.download = filename;
-    link.style.display = "none";
-    document.body.appendChild(link);
-    link.click();
-    setTimeout(() => {
-      document.body.removeChild(link);
-    }, 2000);
-    ElMessage.success("导出包 ZIP 下载已开始");
-  } catch (e) {
-    console.error(e);
-    ElMessage.error("导出包下载失败");
+    const blob = await exportApi.download(pkg.id);
+    if (await saveBlobFile(blob, filename)) {
+      ElMessage.success("导出包 ZIP 下载已开始");
+    }
+  } catch {
+    // 错误拦截器统一提示
   } finally {
     setTimeout(() => {
       downloadingId.value = null;
@@ -162,7 +150,9 @@ function getKeyframeCount(pkg: StoryExportPackageVO): number {
   <div class="export-panel">
     <div class="panel-toolbar">
       <span class="panel-hint">
-        统一装配「当前剧本 + 出演角色 + 关键帧」，打包为包含剧本文档、人物立绘图片、关键帧图片与提示词的 ZIP 素材包；历史包为不可变快照。
+        统一装配「当前剧本 + 出演角色 +
+        关键帧」，打包为包含剧本文档、人物立绘图片、关键帧图片与提示词的 ZIP
+        素材包；历史包为不可变快照。
       </span>
       <el-button type="primary" @click="openCreate">生成导出包</el-button>
     </div>
@@ -205,7 +195,13 @@ function getKeyframeCount(pkg: StoryExportPackageVO): number {
     </el-table>
 
     <!-- 生成 -->
-    <el-dialog v-model="createVisible" title="生成导出包" width="520px" append-to-body destroy-on-close>
+    <el-dialog
+      v-model="createVisible"
+      title="生成导出包"
+      width="520px"
+      append-to-body
+      destroy-on-close
+    >
       <el-form label-width="88px">
         <el-form-item label="名称">
           <el-input v-model="createForm.name" placeholder="缺省自动生成" />
@@ -214,7 +210,9 @@ function getKeyframeCount(pkg: StoryExportPackageVO): number {
           <el-input v-model="createForm.target_platform" placeholder="如：可灵 / 即梦（仅备注）" />
         </el-form-item>
         <el-form-item label="下载设置">
-          <el-checkbox v-model="createForm.auto_download">生成后自动启动 ZIP 素材包下载</el-checkbox>
+          <el-checkbox v-model="createForm.auto_download">
+            生成后自动启动 ZIP 素材包下载
+          </el-checkbox>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -251,7 +249,8 @@ function getKeyframeCount(pkg: StoryExportPackageVO): number {
       </div>
 
       <div class="view-hint-box">
-        📦 ZIP 压缩包已打包包含：剧本文档（.md/.txt）、人物立绘高清图与人设信息、关键帧高清图片与各镜头提示词、完整说明文档。
+        📦 ZIP
+        压缩包已打包包含：剧本文档（.md/.txt）、人物立绘高清图与人设信息、关键帧高清图片与各镜头提示词、完整说明文档。
       </div>
 
       <el-tabs v-model="activeViewTab" class="view-tabs">
@@ -272,8 +271,10 @@ function getKeyframeCount(pkg: StoryExportPackageVO): number {
               </div>
               <div class="kf-info">
                 <div class="kf-title">
-                  <el-tag size="small" effect="plain">场景 {{ kf.scene_no ?? '?' }}-镜头 {{ kf.shot_no ?? '?' }}</el-tag>
-                  <span class="kf-name">{{ kf.name || '未命名' }}</span>
+                  <el-tag size="small" effect="plain">
+                    场景 {{ kf.scene_no ?? "?" }}-镜头 {{ kf.shot_no ?? "?" }}
+                  </el-tag>
+                  <span class="kf-name">{{ kf.name || "未命名" }}</span>
                 </div>
                 <div class="kf-prompt" :title="kf.prompt">{{ kf.prompt }}</div>
               </div>
@@ -308,11 +309,14 @@ function getKeyframeCount(pkg: StoryExportPackageVO): number {
               </div>
               <div class="char-info">
                 <div class="char-name-row">
-                  <span class="char-name">{{ char.name || '未命名角色' }}</span>
-                  <el-tag v-if="char.role_type" size="small" type="info">{{ char.role_type }}</el-tag>
+                  <span class="char-name">{{ char.name || "未命名角色" }}</span>
+                  <el-tag v-if="char.role_type" size="small" type="info">
+                    {{ char.role_type }}
+                  </el-tag>
                 </div>
                 <div v-if="char.appearance_prompt" class="char-desc">
-                  <span class="desc-label">外观：</span>{{ char.appearance_prompt }}
+                  <span class="desc-label">外观：</span>
+                  {{ char.appearance_prompt }}
                 </div>
               </div>
             </div>
@@ -322,10 +326,10 @@ function getKeyframeCount(pkg: StoryExportPackageVO): number {
         <el-tab-pane :label="`剧本 (v${currentScript.version ?? 1})`" name="script">
           <div class="script-box">
             <div class="script-header">
-              <h3 class="script-title">{{ currentScript.title || '未命名剧本' }}</h3>
+              <h3 class="script-title">{{ currentScript.title || "未命名剧本" }}</h3>
               <el-tag size="small">第 {{ currentScript.version ?? 1 }} 版</el-tag>
             </div>
-            <pre class="script-content">{{ currentScript.content || '（无剧本内容）' }}</pre>
+            <pre class="script-content">{{ currentScript.content || "（无剧本内容）" }}</pre>
           </div>
         </el-tab-pane>
       </el-tabs>

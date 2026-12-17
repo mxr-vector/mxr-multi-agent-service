@@ -13,6 +13,7 @@ from entity.story import character as _story_character_entities
 from entity.story import project as _story_project_entities
 from entity.story import session as _story_session_entities
 from entity.story import video as _story_video_entities
+from entity.story import video_generation as _story_video_generation_entities
 from entity.story.views import STORY_VIEWS
 from entity.system import config as _system_config_entities
 from entity.system import dept as _system_dept_entities
@@ -35,6 +36,7 @@ _ENTITY_MODULES = (
     _story_project_entities,
     _story_session_entities,
     _story_video_entities,
+    _story_video_generation_entities,
     _system_config_entities,
     _system_dept_entities,
     _system_dict_entities,
