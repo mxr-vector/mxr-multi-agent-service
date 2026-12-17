@@ -22,6 +22,12 @@ const imageQualityOptions = computed(() => dictStore.getOptions("image_quality")
 // 视频模型合成规格档位（字典 video_resolution / video_ratio，值即 extra 的存储值）
 const videoResolutionOptions = computed(() => dictStore.getOptions("video_resolution"));
 const videoRatioOptions = computed(() => dictStore.getOptions("video_ratio"));
+// 视频接口协议（落 extra.video_protocol）：auto 跟随接口地址判定，其余强制指定
+const videoProtocolOptions = [
+  { value: "auto", label: "自动（按接口地址）" },
+  { value: "dashscope", label: "DashScope 原生" },
+  { value: "openai", label: "OpenAI 兼容网关" },
+];
 // 单次生成时长档位（字典 video_model_duration，值为秒）
 const videoDurationOptions = computed(() =>
   dictStore
@@ -65,6 +71,7 @@ const form = reactive({
   image_size: "",
   image_quality: "",
   // 视频角色可调合成规格（落 extra）：分辨率/画幅为字典字符串，时长为数字
+  video_protocol: "auto" as string,
   video_resolution: "",
   video_ratio: "",
   video_duration: null as number | null,
@@ -215,6 +222,12 @@ function buildVideoExtra(): Record<string, unknown> {
   put("resolution", form.video_resolution);
   put("ratio", form.video_ratio);
   put("duration", form.video_duration);
+  // auto 视为“未配置”删键，让后端按接口地址主机名自动判定
+  if (form.video_protocol === "dashscope" || form.video_protocol === "openai") {
+    extra.video_protocol = form.video_protocol;
+  } else {
+    delete extra["video_protocol"];
+  }
   return extra;
 }
 
@@ -255,6 +268,10 @@ function openEdit(config: ModelConfig) {
     image_quality: extraText(extra, "quality"),
     video_resolution: extraText(extra, "resolution"),
     video_ratio: extraText(extra, "ratio"),
+    video_protocol: (() => {
+      const value = extraText(extra, "video_protocol").toLowerCase();
+      return value === "dashscope" || value === "openai" ? value : "auto";
+    })(),
     // 站点只支持 30s 及以上；历史低于下限的配置在表单中清空
     video_duration: (() => {
       const value = extraNumber(extra, "duration");
@@ -479,6 +496,21 @@ onMounted(loadConfigs);
         </template>
         <!-- 视频模型可调合成规格：落 extra，后端拼入 video-synthesis 的 parameters -->
         <template v-if="showVideoSpec">
+          <el-form-item label="接口协议">
+            <el-select v-model="form.video_protocol" placeholder="选择接口协议">
+              <el-option
+                v-for="item in videoProtocolOptions"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
+            </el-select>
+            <div class="field-hint">
+              自动：*.maas.aliyuncs.com / dashscope.aliyuncs.com 走 DashScope 原生异步接口，其余走
+              OpenAI 兼容网关（POST /videos/generations）；阿里云百炼 / Token Plan 视频生成请选
+              DashScope 原生
+            </div>
+          </el-form-item>
           <el-form-item label="分辨率">
             <el-select v-model="form.video_resolution" placeholder="选择分辨率" clearable>
               <el-option

@@ -13,7 +13,7 @@ Story 系统是面向短剧、漫剧（动态漫/动画漫剧）、商业广告�
    - **文本生成模型（Chat / Rewrite）**：如 `Qwen4-flash`、`Qwen3.8-flash`、`DeepSeek4.1-flash`、`gpt-6.1-terra` 等，需支持 Tool Calling / Function Call，用于驱动技能文档阅读与双轨结构化剧本输出；
    - **图像生成模型（Image）**：如 `gpt-image2.5`、`gpt-image-2.0` OpenAI 兼容接口，需支持高分辨率出图与参考图输入（图生图/多模态控制），用于角色/景物立绘与关键帧生成；
    - **视觉能力（可选，复用对话模型）**：在「模型管理 → 对话模型」开启「视觉」开关后，对话模型可解析用户上传的剧情参考图、分镜手稿或人设原案；未开启时图片被忽略并给出提示（不再单独配置多模态角色）；
-   - **视频生成模型（Video）**：站内按章节出片依赖该角色配置——DashScope/MaaS 主机走原生视频合成协议（支持 HappyWan / Wan 4.0 的 `happywan`、`happywan-prime`，单次直出最长 45s），聚合网关（如 `https://tokenrhythm.studio/v1`）走 `POST {base}/videos/generations` JSON 协议；`extra.resolution` / `extra.ratio` 提供生成面板默认档位，选项由字典 `video_resolution` / `video_ratio` 驱动；单集与章节片段的时长档位由字典 `video_model_duration`（秒，站点最低 30s）驱动，首项为缺省值。
+   - **视频生成模型（Video）**：站内按章节出片依赖该角色配置——DashScope/MaaS 主机走原生视频合成协议（支持 HappyWan / Wan 4.0 的 `happywan`、`happywan-prime`，单次直出最长 45s；阿里云百炼 / Token Plan 亦走该协议，OpenAI 兼容基地址会自动归一为 `/api/v1`），聚合网关（如 `https://tokenrhythm.studio/v1`）走 `POST {base}/videos/generations` JSON 协议；协议默认按接口地址自动判定，也可在「模型管理」显式选择 DashScope 原生 / OpenAI 兼容网关（存 `extra.video_protocol`）；`extra.resolution` / `extra.ratio` 提供生成面板默认档位，选项由字典 `video_resolution` / `video_ratio` 驱动；单集与章节片段的时长档位由字典 `video_model_duration`（秒，站点最低 30s）驱动，首项为缺省值。
    - **存量库配置**：按需在模型管理中配置对话和改写模型的能力，在字典管理中维护 `model_max_output` 和 `video_model_duration`。默认档位见 `database/sql/base_seed.sql`。
 3. **FFmpeg（可选但建议安装）**
    - 用于视频成品首帧封面抽取与「关联集」衔接片段的首尾帧抽取；缺失时封面降级为手动上传，衔接片段降级为仅首帧提交，不阻断主流程。
@@ -82,7 +82,7 @@ flowchart TD
 | **不可变导出包 (`story_export_packages`)** | 项目级快照 | 固化「当前剧本 + 出演角色 + 选中关键帧」生成的统一素材包（ZIP，不含视频），按 `(项目, 导出类型)` 版本递增，支持溯源 |
 | **生成视频 / 章节片段 (`story_videos`, `source='generated'`)** | 项目级 | 站内视频模型按章节把当前剧本与全部关键帧组合后生成的一个章节片段；记录整章提示词、参考关键帧、分辨率/画幅/时长等生成参数与 `queued → generating → done / failed / cancelled` 状态，支持重抽、集间首尾帧衔接片段与单片段下载 |
 | **视频成品归档 (`story_videos`, `source='upload'`)** | 项目级 | 外部模型生成后回收归档的单镜头片段或长视频成片；记录首帧封面、生成平台备注与关键帧/剧本/导出包溯源；站内生成片段也会同步展示在该面板，整片由用户下载片段后外部组装 |
-| **独立视频生成 (`story_video_generations`)** | 用户级 | 不依赖项目的对话式视频生成记录：支持首尾帧（首帧必填、尾帧可选）或参考图（最多 9 张）两种模式，按用户归属保存提示词、输入图片、规格参数与生成状态，完成后可播放/下载/删除 |
+| **独立视频生成 (`story_video_generations`)** | 用户级 | 不依赖项目的对话式视频生成记录：支持文生视频（默认）、首尾帧（首帧必填、尾帧可选）或参考图（最多 9 张）三种模式，按用户归属保存提示词、输入图片、规格参数与生成状态，完成后可播放/下载/删除 |
 
 ---
 
@@ -313,10 +313,11 @@ flowchart LR
 
 不依赖项目的对话式视频生成入口，适合快速试片或单镜头直出：
 
-1. 进入 **「剧本生成 → 视频生成」** 页面，在底部选择 **首尾帧** 或 **参考图** 模式，并按需调整分辨率/画幅/时长（档位来自字典与模型配置）；
-2. **首尾帧模式**：上传首帧（必选）与尾帧（可选）；当前模型不支持尾帧时仅使用首帧生成；
-3. **参考图模式**：上传最多 9 张参考图，提示词中可用 `【图1】【图2】` 按上传顺序引用；
-4. 输入提示词后回车或点击 **「生成视频」** 提交，任务按用户并发上限排队；页面以对话流展示历史，生成中可停止，完成后可直接播放、下载视频或删除记录（删除会清理生成文件）。
+1. 进入 **「剧本生成 → 视频生成」** 页面，在底部选择 **文生视频**（默认）、**首尾帧** 或 **参考图** 模式，并按需调整分辨率/画幅；生成时长使用 **0-45s 滑动块**，默认 **30s**；
+2. **文生视频模式**：无需上传图片，直接输入提示词生成视频；
+3. **首尾帧模式**：上传首帧（必选）与尾帧（可选）；当前模型不支持尾帧时仅使用首帧生成；
+4. **参考图模式**：上传最多 9 张参考图，提示词中可用 `【图1】【图2】` 按上传顺序引用；
+5. 输入提示词后回车或点击 **「生成视频」** 提交，任务按用户并发上限排队；页面以对话流展示历史，生成中可停止，完成后可直接播放、下载视频或删除记录（删除会清理生成文件）。
 
 > 通用图片上传接口 `/story/upload-image` 会将图片落盘到当前用户上传目录；生成接口只接受该用户目录下的图片路径。
 
@@ -427,7 +428,7 @@ flowchart LR
 | | `POST` | `/story/videos/{video_id}/stop` | 中止在途视频生成任务（链内章节会中止整链） |
 | | `POST` | `/story/projects/{project_id}/videos/stop-all` | 中止项目下全部在途视频任务 |
 | | `GET` | `/story/videos/{video_id}/download` | 下载章节视频片段（附件流） |
-| **独立视频生成** | `GET` / `POST` | `/story/video-generations` | 按 `(created_at, id)` 游标分页列出当前用户的生成记录（`limit` + `cursor`）/ 创建一条首尾帧或参考图视频生成任务 |
+| **独立视频生成** | `GET` / `POST` | `/story/video-generations` | 按 `(created_at, id)` 游标分页列出当前用户的生成记录（`limit` + `cursor`）/ 创建一条文生视频、首尾帧或参考图视频生成任务 |
 | | `GET` | `/story/video-generations/status` | 按任务 id 批量查询在当前用户名下的生成状态（在途轮询） |
 | | `POST` | `/story/video-generations/{generation_id}/stop` | 中止在途生成任务 |
 | | `GET` | `/story/video-generations/{generation_id}/download` | 下载已完成的生成视频（附件流；前端以 Authorization 请求头获取） |

@@ -166,8 +166,8 @@ export interface StoryVideoGenerationOptions {
   supports_last_frame?: boolean;
 }
 
-/** 独立视频生成模式：首尾帧 / 参考图 */
-export type StoryVideoGenerationMode = "first_last" | "reference";
+/** 独立视频生成模式：文生视频 / 首尾帧 / 参考图 */
+export type StoryVideoGenerationMode = "text" | "first_last" | "reference";
 
 /** 独立视频生成记录 VO（对话式生成历史） */
 export interface StoryVideoGenerationVO {

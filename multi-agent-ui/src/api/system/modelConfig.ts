@@ -20,7 +20,7 @@ export interface ModelConfig {
   max_retries: number | null;
   /** 上下文窗口（token），目前 chat 使用；可用输入预算 = 窗口 − extra.max_output */
   context_window: number;
-  /** 角色特有参数兜底：chat/rewrite 存 vision/max_output；image 存 size/quality；video 存 resolution/ratio/duration */
+  /** 角色特有参数兜底：chat/rewrite 存 vision/max_output；image 存 size/quality；video 存 video_protocol/resolution/ratio/duration */
   extra: Record<string, unknown> | null;
   /** 内置行删除保护标记，创建后不可变 */
   is_builtin: boolean;

@@ -114,6 +114,16 @@ const timeoutLabel = computed(() => {
 // ---------- 视频角色合成规格（存于 extra，由后端 model/video/factory.py 消费） ----------
 const videoResolutionLabel = computed(() => extraDictLabel("video_resolution", "resolution"));
 const videoRatioLabel = computed(() => extraDictLabel("video_ratio", "ratio"));
+const VIDEO_PROTOCOL_LABELS: Record<string, string> = {
+  auto: "自动（按接口地址）",
+  dashscope: "DashScope 原生",
+  openai: "OpenAI 兼容网关",
+};
+/** 接口协议展示：未配置等价于 auto（按接口地址主机名判定） */
+const videoProtocolLabel = computed(() => {
+  const value = extraText("video_protocol");
+  return value ? (VIDEO_PROTOCOL_LABELS[value] ?? value) : VIDEO_PROTOCOL_LABELS.auto;
+});
 /** 时长在 extra 中为数字（非字典值，兼容手工写入的数字字符串），未配置显示占位 */
 const videoDurationLabel = computed(() => {
   const raw = roleExtra.value["duration"];
@@ -180,6 +190,10 @@ const videoDurationLabel = computed(() => {
       </template>
       <!-- 视频模型：可调合成规格（extra），对应 DashScope video-synthesis 的 parameters -->
       <template v-if="isVideo">
+        <div class="model-card__row">
+          <dt>接口协议</dt>
+          <dd>{{ videoProtocolLabel }}</dd>
+        </div>
         <div class="model-card__row">
           <dt>分辨率</dt>
           <dd>{{ videoResolutionLabel }}</dd>

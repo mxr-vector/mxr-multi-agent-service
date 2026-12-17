@@ -12,11 +12,11 @@ extra.video_protocol 显式覆盖（"dashscope" | "openai" | "auto"）：
   原生接口所在的 `/api/v1`。该协议 media 形态支持 first_frame 与 last_frame
   同时下发（集间衔接），但两者都不能与 reference_image 并存，业务层须拆开
   提交。
-- openai：聚合网关（如 tokenrhythm.studio）的 OpenAI 风格视频接口
-  `POST {base}/videos/generations`、`GET {base}/videos/{task_id}`，请求体为
-  `content` 数组（text / image_url + first_frame|last_frame|reference_image
-  角色），创建返回 202 + 任务 id，轮询成功后从 video_url / result.url 取成片。
-  该协议首帧/尾帧/参考图可同时携带，上游拒绝时由业务层降级。
+- openai：聚合网关（如 tokenrhythm.studio）的 `POST {base}/videos/generations`
+  + `GET {base}/videos/{task_id}` JSON API：wan3.0 系走 `content` 数组（text /
+  image_url + first_frame|last_frame|reference_image 角色）；HappyWan
+  （happywan / happywan-prime）走 `input.prompt` + `input.media` +
+  `parameters` 结构，并携带 `Idempotency-Key`。上游拒绝时由业务层降级。
 
 判定规则：接口地址主机属于阿里云 DashScope / MaaS 时走 dashscope，其余
 （第三方聚合网关、自建兼容端点）走 openai；无法从域名判断时在 extra 配
@@ -28,8 +28,9 @@ video 角色行，写时刷新）。可调规格（resolution/ratio/duration）�
 管理」改后免重启生效。wan3.0 / HappyWan 文档未暴露 negative_prompt，默认
 不透传；如上游确认支持，可在 extra 配 `"supports_negative_prompt": true`。
 HappyWan（Wan 4.0，happywan / happywan-prime）上游单次可直出最长 45 秒；
-站点只开放 30s 及以上档位（字典 video_model_duration），低于 30s 的
-duration 统一按 30s 归一。参考图模式会显式下发
+默认站点只开放 30s 及以上档位（字典 video_model_duration），低于 30s 的
+duration 由调用方按需通过 min_duration 放宽（独立视频生成滑块允许更短）。
+参考图模式会显式下发
 `reference_task_type="reference"`。
 
 业务代码通过 supports_mixed_media() / supports_last_frame() / submit_video() /
@@ -39,6 +40,7 @@ get_video_task() / wait_video_task() / generate_video() 使用，无需关心协
 """
 
 import time
+import uuid
 from http import HTTPStatus
 from urllib.parse import urlparse
 
@@ -214,9 +216,11 @@ def _int_spec(extra: dict, key: str, override: int | None, default: int) -> int:
     return default
 
 
-def _duration_spec(extra: dict, override: int | None, default: int) -> int:
-    """解析时长：调用方覆盖 > extra > 缺省，并收敛到站点最低时长 30s。"""
-    return max(_int_spec(extra, "duration", override, default), MIN_DURATION)
+def _duration_spec(
+    extra: dict, override: int | None, default: int, min_duration: int = MIN_DURATION
+) -> int:
+    """解析时长：调用方覆盖 > extra > 缺省，并按 min_duration 收敛下限。"""
+    return max(_int_spec(extra, "duration", override, default), min_duration)
 
 
 def _model_name() -> str:
@@ -245,14 +249,16 @@ def _first_frame_mode(extra: dict, override: str | None) -> str:
 
 
 def supports_mixed_media() -> bool:
-    """当前协议是否支持 first_frame 与 reference_image 同时下发。
+    """当前协议/模型是否支持 first_frame 与 reference_image 同时下发。
 
     DashScope 原生接口不允许首帧/尾帧与参考图并存（异步任务返回
     `InvalidParameter: first_frame cannot be combined with other media types
-    except last_frame`）；聚合网关的 content 数组按 role 区分，可同时携带。
-    业务层据此决定首个图片入参形态，避免提交必然失败的任务。
+    except last_frame`）；聚合网关的 HappyWan 协议同样不允许首尾帧与参考
+    素材混用；其余内容数组协议可按 role 同时携带。
     """
-    return _protocol(CFG.video.extra or {}) == PROTOCOL_OPENAI
+    if _protocol(CFG.video.extra or {}) != PROTOCOL_OPENAI:
+        return False
+    return not _is_happywan()
 
 
 def supports_last_frame() -> bool:
@@ -280,6 +286,62 @@ def _normalize_images(
     return (first_frame_url or "").strip(), images
 
 
+def _submit_openai_happywan(
+    prompt: str,
+    frame_url: str,
+    images: list[str],
+    *,
+    last_frame_url: str = "",
+    resolution: str,
+    ratio: str,
+    duration: int,
+) -> str:
+    """HappyWan 聚合网关协议：`input.prompt` + `input.media` + `parameters`。
+
+    文档要求每次新生成携带新的 `Idempotency-Key`（重试同一编号可找回任务）。
+    """
+    media: list[dict] = []
+    if frame_url:
+        media.append({"type": "first_frame", "url": frame_url})
+    if last_frame_url:
+        media.append({"type": "last_frame", "url": last_frame_url})
+    media.extend({"type": "reference_image", "url": url} for url in images)
+
+    input_payload: dict = {"prompt": prompt}
+    if media:
+        input_payload["media"] = media
+    parameters: dict = {
+        "resolution": resolution,
+        "ratio": ratio,
+        "duration": duration,
+        "output_format": "mp4",
+    }
+    # 仅参考图模式显式声明 reference；文生视频与首尾帧走默认自动判定
+    if images:
+        parameters["reference_task_type"] = "reference"
+
+    payload = {
+        "model": CFG.video.model_name,
+        "input": input_payload,
+        "parameters": parameters,
+    }
+    url = f"{_openai_base_address(CFG.video.api_url)}/videos/generations"
+    data = _openai_request(
+        "POST",
+        url,
+        json_body=payload,
+        extra_headers={"Idempotency-Key": str(uuid.uuid4())},
+    )
+    task_id = (
+        data.get("id")
+        or data.get("task_id")
+        or (data.get("output") or {}).get("task_id")
+    )
+    if not task_id:
+        raise VideoApiError(f"视频生成任务提交成功但未返回任务 id: {data}")
+    return str(task_id)
+
+
 def _submit_openai(
     prompt: str,
     frame_url: str,
@@ -300,6 +362,17 @@ def _submit_openai(
     尾帧作 first_frame、下一集成片首帧作 last_frame；上游不支持混合入参时
     由业务层降级重试。
     """
+    if _is_happywan():
+        return _submit_openai_happywan(
+            prompt,
+            frame_url,
+            images,
+            last_frame_url=last_frame_url,
+            resolution=resolution,
+            ratio=ratio,
+            duration=duration,
+        )
+
     content: list[dict] = [{"type": "text", "text": prompt}]
     if frame_url:
         content.append(
@@ -449,6 +522,7 @@ def submit_video(
     negative_prompt: str | None = None,
     prompt_extend: bool | None = None,
     seed: int | None = None,
+    min_duration: int = MIN_DURATION,
 ) -> str:
     """提交视频合成任务，返回上游 task id（不等待完成）。
 
@@ -467,7 +541,9 @@ def submit_video(
     last_url = (last_frame_url or "").strip()
     resolution_value = _spec(extra, "resolution", resolution, DEFAULT_RESOLUTION)
     ratio_value = _spec(extra, "ratio", ratio, DEFAULT_RATIO)
-    duration_value = _duration_spec(extra, duration, DEFAULT_DURATION)
+    duration_value = _duration_spec(
+        extra, duration, DEFAULT_DURATION, min_duration=min_duration
+    )
     logger.info(
         f"[VIDEO] 提交视频生成任务: model={CFG.video.model_name}, protocol={protocol}, "
         f"resolution={resolution_value}, ratio={ratio_value}, "
@@ -560,6 +636,7 @@ def _openai_request(
     url: str,
     *,
     json_body: dict | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> dict:
     """调用聚合网关并解析 JSON；非 2xx 抛带状态码的 VideoApiError。
 
@@ -574,6 +651,8 @@ def _openai_request(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
+    if extra_headers:
+        headers.update(extra_headers)
     try:
         resp = httpx.request(
             method, url, headers=headers, json=json_body, timeout=timeout

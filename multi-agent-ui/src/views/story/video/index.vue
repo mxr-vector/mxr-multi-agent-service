@@ -2,10 +2,10 @@
 /**
  * 视频生成：对话式直接生成视频片段。
  *
- * 用户选择「首尾帧」或「参考图」模式，上传图片并输入提示词直接提交生成；
+ * 用户选择「文生视频」「首尾帧」或「参考图」模式，输入提示词直接提交生成；
  * 生成记录按用户持久化，页面以对话流展示历史，完成后的片段可播放/下载/删除。
  */
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Close, Plus, VideoCamera } from "@element-plus/icons-vue";
 import { useDictStore } from "@/stores/dictStore";
@@ -33,6 +33,7 @@ const POLL_BASE_MS = 3000;
 const POLL_MAX_MS = 30000;
 
 const MODE_LABEL: Record<StoryVideoGenerationMode, string> = {
+  text: "文生视频",
   first_last: "首尾帧模式",
   reference: "参考图模式",
 };
@@ -53,31 +54,29 @@ const STATUS_TAG: Record<string, "info" | "warning" | "success" | "danger"> = {
 
 const resolutionOptions = computed(() => dictStore.getOptions("video_resolution"));
 const ratioOptions = computed(() => dictStore.getOptions("video_ratio"));
-const durationOptions = computed(() =>
-  dictStore
-    .getOptions("video_model_duration")
-    .map((item) => ({ value: Number(item.value), label: item.label }))
-    .filter((item) => Number.isInteger(item.value) && item.value >= 30)
-);
 
-// —— 生成配置（缺省取模型管理 video 角色 extra + 字典档位） ——
-const mode = ref<StoryVideoGenerationMode>("first_last");
+// 生成时长范围：0-45s 滑块，默认 30s
+const DURATION_MIN = 0;
+const DURATION_MAX = 45;
+const DURATION_DEFAULT = 30;
+const DURATION_MARKS: Record<number, string> = {
+  0: "0s",
+  15: "15s",
+  30: "30s",
+  45: "45s",
+};
+
+function formatDurationTooltip(value: number): string {
+  return `${value}s`;
+}
+
+// —— 生成配置（缺省取模型管理 video 角色 extra） ——
+const mode = ref<StoryVideoGenerationMode>("text");
 const resolution = ref("480P");
 const ratio = ref("adaptive");
-const duration = ref<number | null>(null);
+const duration = ref<number>(DURATION_DEFAULT);
 const modelName = ref("");
 const supportsLastFrame = ref(true);
-
-watch(
-  durationOptions,
-  (options) => {
-    if (!options.length) return;
-    if (duration.value == null || !options.some((item) => item.value === duration.value)) {
-      duration.value = options[0].value;
-    }
-  },
-  { immediate: true }
-);
 
 async function loadConfig() {
   try {
@@ -86,12 +85,6 @@ async function loadConfig() {
     if (!options) return;
     if (options.resolution) resolution.value = options.resolution;
     if (options.ratio) ratio.value = options.ratio;
-    if (
-      typeof options.duration === "number" &&
-      durationOptions.value.some((item) => item.value === options.duration)
-    ) {
-      duration.value = options.duration;
-    }
     modelName.value = options.model;
     supportsLastFrame.value = options.supports_last_frame !== false;
   } catch {
@@ -381,13 +374,20 @@ function removeReference(index: number) {
   referenceImages.value.splice(index, 1);
 }
 
-const promptPlaceholder = computed(() =>
-  mode.value === "first_last"
-    ? "描述画面与镜头运动，例如：镜头缓缓推进，人物转身望向远方，光线由暖转冷…"
-    : "描述视频内容，可用【图1】【图2】按顺序引用参考图，例如：让【图1】的人物走进【图2】的场景…"
-);
+const promptPlaceholder = computed(() => {
+  if (mode.value === "text") {
+    return "描述画面内容与镜头运动，例如：镜头缓缓推进，人物转身望向远方，光线由暖转冷…";
+  }
+  if (mode.value === "first_last") {
+    return "描述画面与镜头运动，例如：从首帧开始，镜头缓缓推进，人物转身望向远方…";
+  }
+  return "描述视频内容，可用【图1】【图2】按顺序引用参考图，例如：让【图1】的人物走进【图2】的场景…";
+});
 
 const modeHint = computed(() => {
+  if (mode.value === "text") {
+    return "文生视频无需上传图片，直接输入提示词即可生成。";
+  }
   if (mode.value === "first_last") {
     return supportsLastFrame.value
       ? "首帧必选、尾帧可选；同时上传首尾帧可让画面从首帧自然过渡到尾帧。"
@@ -413,7 +413,7 @@ async function handleSend() {
     prompt: text,
     resolution: resolution.value || undefined,
     ratio: ratio.value || undefined,
-    duration: duration.value ?? undefined,
+    duration: duration.value,
   };
   if (mode.value === "first_last") {
     if (!firstFrame.value) {
@@ -424,7 +424,7 @@ async function handleSend() {
     if (supportsLastFrame.value && lastFrame.value) {
       payload.last_frame_file = lastFrame.value.image_file;
     }
-  } else {
+  } else if (mode.value === "reference") {
     if (!referenceImages.value.length) {
       ElMessage.warning("请至少上传一张参考图");
       return;
@@ -531,6 +531,7 @@ async function handleDownload(item: StoryVideoGenerationVO) {
 
 // —— 展示辅助 ——
 function itemAttachments(item: StoryVideoGenerationVO): Array<{ file: string; label: string }> {
+  if (item.mode === "text") return [];
   if (item.mode === "first_last") {
     const list: Array<{ file: string; label: string }> = [];
     if (item.first_frame_file) list.push({ file: item.first_frame_file, label: "首帧" });
@@ -553,7 +554,7 @@ function formatSize(bytes: number | null): string {
 }
 
 function specLabel(item: StoryVideoGenerationVO): string {
-  return [item.resolution, item.ratio, item.duration ? `${item.duration}s` : ""]
+  return [item.resolution, item.ratio, item.duration != null ? `${item.duration}s` : ""]
     .filter(Boolean)
     .join(" · ");
 }
@@ -585,7 +586,7 @@ onUnmounted(() => {
       <div>
         <h2 class="studio-title">视频生成</h2>
         <div class="studio-desc">
-          选择首尾帧或参考图模式，上传图片并输入描述，直接对话式生成视频片段。
+          支持文生视频，或选择首尾帧/参考图模式，输入描述直接对话式生成视频片段。
         </div>
       </div>
       <div class="studio-head-right">
@@ -700,6 +701,7 @@ onUnmounted(() => {
       <div class="composer list-footer">
         <div class="composer-top">
           <el-radio-group v-model="mode" size="small">
+            <el-radio-button value="text">文生视频</el-radio-button>
             <el-radio-button value="first_last">首尾帧</el-radio-button>
             <el-radio-button value="reference">参考图</el-radio-button>
           </el-radio-group>
@@ -722,15 +724,21 @@ onUnmounted(() => {
               />
               <el-option v-if="!ratioOptions.length" label="自适应" value="adaptive" />
             </el-select>
-            <el-select v-model="duration" size="small" class="spec-select" placeholder="时长">
-              <el-option
-                v-for="option in durationOptions"
-                :key="option.value"
-                :label="option.label"
-                :value="option.value"
-              />
-            </el-select>
           </div>
+        </div>
+
+        <div class="duration-row">
+          <span class="duration-label">生成时长</span>
+          <el-slider
+            v-model="duration"
+            class="duration-slider"
+            :min="DURATION_MIN"
+            :max="DURATION_MAX"
+            :step="1"
+            :marks="DURATION_MARKS"
+            :format-tooltip="formatDurationTooltip"
+          />
+          <span class="duration-value">{{ duration }}s</span>
         </div>
 
         <!-- 首尾帧模式 -->
@@ -785,7 +793,7 @@ onUnmounted(() => {
         </div>
 
         <!-- 参考图模式 -->
-        <div v-else class="attach-row">
+        <div v-else-if="mode === 'reference'" class="attach-row">
           <div class="ref-grid">
             <div
               v-for="(image, index) in referenceImages"
@@ -812,6 +820,11 @@ onUnmounted(() => {
               <span>{{ uploadingRefs ? "上传中…" : "添加参考图" }}</span>
             </div>
           </div>
+          <span class="attach-hint">{{ modeHint }}</span>
+        </div>
+
+        <!-- 文生视频模式提示 -->
+        <div v-else class="attach-row">
           <span class="attach-hint">{{ modeHint }}</span>
         </div>
 
@@ -1064,6 +1077,31 @@ onUnmounted(() => {
 }
 .spec-select {
   width: 108px;
+}
+.duration-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 4px;
+}
+.duration-label {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: #526ae2;
+  font-weight: 500;
+}
+.duration-slider {
+  flex: 1;
+  max-width: 320px;
+  margin: 0 12px;
+  padding-bottom: 14px;
+}
+.duration-value {
+  flex: 0 0 auto;
+  min-width: 38px;
+  font-size: 12px;
+  color: #526ae2;
+  font-weight: 600;
 }
 .attach-row {
   display: flex;

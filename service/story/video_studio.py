@@ -1,9 +1,10 @@
 """
 剧本模块独立视频生成业务层：对话式直接生成视频片段。
 
-- 用户不依赖项目，直接选择「首尾帧」或「参考图」模式并输入提示词，一次
-  提交生成一个视频片段；记录按用户归属（story_video_generations），页面以
-  对话流形式展示历史生成。
+- 用户不依赖项目，直接选择「文生视频」「首尾帧」或「参考图」模式并输入
+  提示词，一次提交生成一个视频片段；记录按用户归属（story_video_generations），
+  页面以对话流形式展示历史生成。
+- 文生视频模式：无需上传图片，直接按提示词生成（cover 抽取视频首帧）。
 - 首尾帧模式：首帧必填、尾帧可选；模型/协议不支持尾帧时自动降级仅首帧。
 - 参考图模式：支持多张参考图，提示词按【图1】【图2】顺序引用；上游拒绝
   参考图入参时降级为首图首帧。
@@ -37,7 +38,6 @@ from model.video.factory import (
     submit_video,
     supports_last_frame,
 )
-from service.story.duration import require_video_duration
 from service.story.storage import (
     STORY_UPLOAD_ROOT,
     assert_asset_relative,
@@ -60,7 +60,6 @@ from service.story.video_generation import (
     VIDEO_PROMPT_MAX_CHARS,
     VIDEO_WAIT_TIMEOUT,
     _image_fallback_allowed,
-    _option_int,
     _option_str,
     _pick_video_ext,
     _task_fallback_allowed,
@@ -72,9 +71,15 @@ from utils.env import ENV
 from utils.logger import logger
 
 # 生成模式白名单
+MODE_TEXT = "text"
 MODE_FIRST_LAST = "first_last"
 MODE_REFERENCE = "reference"
-_VALID_MODES = (MODE_FIRST_LAST, MODE_REFERENCE)
+_VALID_MODES = (MODE_TEXT, MODE_FIRST_LAST, MODE_REFERENCE)
+
+# 独立视频生成时长范围（秒）：滑块 0-45，默认 30；0 按默认时长处理
+STUDIO_DURATION_MIN = 0
+STUDIO_DURATION_MAX = 45
+STUDIO_DURATION_DEFAULT = 30
 
 # 单次生成的参考图张数上限（避免上游请求体过大）
 MAX_REFERENCE_IMAGES = 9
@@ -286,9 +291,15 @@ class VideoStudioService:
             bad_except("视频提示词不能为空")
 
         extra = _video_extra()
-        duration_value = await require_video_duration(
-            duration, default=_option_int(extra, "duration", 0) or None
+        duration_value = (
+            STUDIO_DURATION_DEFAULT if duration is None else int(duration)
         )
+        if not (STUDIO_DURATION_MIN <= duration_value <= STUDIO_DURATION_MAX):
+            bad_except(
+                f"视频时长须在 {STUDIO_DURATION_MIN}-{STUDIO_DURATION_MAX} 秒之间"
+            )
+        if duration_value <= 0:
+            duration_value = STUDIO_DURATION_DEFAULT
         resolution_value = (resolution or "").strip() or _option_str(
             extra, "resolution", DEFAULT_RESOLUTION
         )
@@ -306,7 +317,7 @@ class VideoStudioService:
                 else None
             )
             refs: list[str] = []
-        else:
+        elif mode == MODE_REFERENCE:
             ordered = list(
                 dict.fromkeys(
                     item.strip()
@@ -324,6 +335,10 @@ class VideoStudioService:
             ]
             first = None
             last = None
+        else:
+            first = None
+            last = None
+            refs = []
 
         params = {
             "mode": mode,
@@ -412,7 +427,10 @@ class VideoStudioService:
                     return False
 
                 cover_source: str | None
-                if mode == MODE_FIRST_LAST:
+                if mode == MODE_TEXT:
+                    attempts = [("text_only", {})]
+                    cover_source = None
+                elif mode == MODE_FIRST_LAST:
                     assert first_frame_file is not None
                     first_uri = await asyncio.to_thread(
                         image_to_reference_data_uri, first_frame_file
@@ -544,6 +562,7 @@ class VideoStudioService:
                     params.get("resolution"),
                     params.get("ratio"),
                     params.get("duration"),
+                    min_duration=1,
                     **image_kwargs,
                 )
             )

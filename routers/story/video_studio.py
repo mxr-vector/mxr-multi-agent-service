@@ -30,9 +30,9 @@ _VIDEO_MEDIA_TYPES = {
 
 
 class VideoGenerationCreateRequest(BaseModel):
-    """独立视频生成请求体：首尾帧模式或参考图模式二选一。"""
+    """独立视频生成请求体：文生视频 / 首尾帧 / 参考图三选一。"""
 
-    mode: Literal["first_last", "reference"]
+    mode: Literal["text", "first_last", "reference"]
     prompt: str = Field(..., min_length=1)
     first_frame_file: Optional[str] = None
     last_frame_file: Optional[str] = None
@@ -41,8 +41,9 @@ class VideoGenerationCreateRequest(BaseModel):
     ratio: Optional[str] = None
     duration: Optional[int] = Field(
         default=None,
-        ge=30,
-        description="片段时长（秒，须为系统字典 video_model_duration 中 30s 及以上的档位）",
+        ge=0,
+        le=45,
+        description="片段时长（秒，滑块范围 0-45，默认 30）",
     )
 
 
