@@ -55,6 +55,7 @@ from service.story.video import (
 from service.story.video_generation import (
     GENERATED_VIDEO_MAX_MB,
     MAX_CONCURRENT_VIDEO_TASKS,
+    POLL_MAX_CONSECUTIVE_ERRORS,
     REMOTE_CANCEL_TIMEOUT,
     VIDEO_POLL_INTERVAL,
     VIDEO_PROMPT_MAX_CHARS,
@@ -63,6 +64,7 @@ from service.story.video_generation import (
     _option_str,
     _pick_video_ext,
     _task_fallback_allowed,
+    _transient_poll_error,
     _truncate,
     _video_extra,
     _video_model_name,
@@ -635,9 +637,24 @@ class VideoStudioService:
         """异步轮询上游任务直到终态；sleep 期间可被 stop 取消。"""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + VIDEO_WAIT_TIMEOUT
+        consecutive_errors = 0
         while True:
-            task = await asyncio.to_thread(get_video_task, task_id)
-            if task["task_status"] in TERMINAL_STATUSES:
+            try:
+                task = await asyncio.to_thread(get_video_task, task_id)
+            except Exception as exc:
+                if not _transient_poll_error(exc):
+                    raise
+                consecutive_errors += 1
+                if consecutive_errors >= POLL_MAX_CONSECUTIVE_ERRORS:
+                    raise
+                logger.warning(
+                    f"[STORY] 视频任务轮询临时失败，稍后重试 task_id={task_id} "
+                    f"({consecutive_errors}/{POLL_MAX_CONSECUTIVE_ERRORS}): {exc}"
+                )
+                task = None
+            else:
+                consecutive_errors = 0
+            if task is not None and task["task_status"] in TERMINAL_STATUSES:
                 return task
             if loop.time() >= deadline:
                 raise TimeoutError(

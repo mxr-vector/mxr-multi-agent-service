@@ -44,6 +44,7 @@ from model.video.factory import (
     DEFAULT_RATIO,
     DEFAULT_RESOLUTION,
     TERMINAL_STATUSES,
+    VideoApiError,
     cancel_remote_video,
     get_video_task,
     submit_video,
@@ -77,6 +78,8 @@ MAX_CONCURRENT_VIDEO_TASKS = 3
 # 上游任务轮询间隔与总等待上限（秒）：视频通常 1~5 分钟，留 30 分钟余量
 VIDEO_POLL_INTERVAL = 5.0
 VIDEO_WAIT_TIMEOUT = 1800.0
+# 轮询连续可重试错误上限：DNS 抖动/网关 5xx 不应直接判任务失败
+POLL_MAX_CONSECUTIVE_ERRORS = 12
 
 # 生成结果下载上限（MB）：防止异常大文件占满磁盘
 GENERATED_VIDEO_MAX_MB = 2048
@@ -193,6 +196,14 @@ def _task_fallback_allowed(task: dict) -> bool:
     code = str(task.get("code") or "")
     message = str(task.get("message") or "")
     return code.startswith("InvalidParameter") or "InvalidParameter" in message
+
+
+def _transient_poll_error(exc: Exception) -> bool:
+    """轮询任务时的临时网络/网关错误可重试；4xx 鉴权、任务不存在等直接失败。"""
+    if isinstance(exc, VideoApiError):
+        status = exc.status_code
+        return status is None or status in (408, 429) or status >= 500
+    return isinstance(exc, (httpx.HTTPError, OSError))
 
 
 def _image_attempts(
@@ -796,9 +807,24 @@ class VideoGenerationService:
         """异步轮询上游任务直到终态；sleep 期间可被 stop 取消。"""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + VIDEO_WAIT_TIMEOUT
+        consecutive_errors = 0
         while True:
-            task = await asyncio.to_thread(get_video_task, task_id)
-            if task["task_status"] in TERMINAL_STATUSES:
+            try:
+                task = await asyncio.to_thread(get_video_task, task_id)
+            except Exception as exc:
+                if not _transient_poll_error(exc):
+                    raise
+                consecutive_errors += 1
+                if consecutive_errors >= POLL_MAX_CONSECUTIVE_ERRORS:
+                    raise
+                logger.warning(
+                    f"[STORY] 视频任务轮询临时失败，稍后重试 task_id={task_id} "
+                    f"({consecutive_errors}/{POLL_MAX_CONSECUTIVE_ERRORS}): {exc}"
+                )
+                task = None
+            else:
+                consecutive_errors = 0
+            if task is not None and task["task_status"] in TERMINAL_STATUSES:
                 return task
             if loop.time() >= deadline:
                 raise TimeoutError(
